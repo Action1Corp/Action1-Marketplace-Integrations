@@ -12,7 +12,7 @@ You need:
 
 - Action1 API 3.0 credentials with **View Audit Trail** permission for the activity you want to collect.
 - Marketplace access that allows you to configure and run integrations.
-- A compatible Marketplace host with automatic backfill and settings validation support. This preview requires Marketplace **1.0.4 or later**; the matching host update is pending release. Marketplace 1.0.3 is not supported.
+- A compatible Marketplace host with automatic backfill and settings validation support. This preview requires Marketplace **1.0.4 or later**. Update older hosts before installing this package; Marketplace 1.0.3 is not supported.
 - A Splunk index, an enabled HEC token allowed to write to that index, and the HTTPS HEC event URL.
 - A Marketplace host that stays running and can reach Action1 and Splunk. If the host sleeps or stops, collection pauses, including when the destination is Splunk Cloud.
 

@@ -4,9 +4,19 @@
 
 Use Node.js 24 for the development checks, which use `node:sqlite` for durable queue tests. Run `npm ci`, `npm test`, and `npm run package:integration -- integrations/splunk`. Packages include the production React remote bundle and the customer README. Keep credentials, tenant-specific artifacts and local TLS exceptions outside the integration folder and out of Git.
 
+All Splunk-specific code and tests live within this integration directory and are included in its archive. Marketplace's own test suite uses fictional packages and does not check out this repository or import these tests.
+
+## Test the installed host contract
+
+The packaged `tests/marketplace-contract.test.js` checks this integration's host-version requirement, buffer/backfill schema, optional fresh-install defaults and invalid-setting rejection through HTTP APIs. It does not import Marketplace source code. Without a target it is skipped by the normal unit suite.
+
+To run it, set `MARKETPLACE_TEST_URL` to an isolated Marketplace origin and `MARKETPLACE_TEST_TOKEN` to a short-lived admin token, then run `npm run test:splunk:host` from this repository or `node --test tests/marketplace-contract.test.js` from an unpacked integration directory. Do not commit the token. TLS verification remains enabled.
+
+Set `SPLUNK_TEST_EXPECT_FRESH=true` only when checking default saved values. Set `SPLUNK_TEST_DISPOSABLE=true` only for a disposable loopback instance: this enables invalid mixed-settings submissions that verify the host rejects them without partial writes. If run against a broken host, those checks can change its index setting. The default mode only reads settings and metadata.
+
 ## Marketplace compatibility
 
-The integration exports `canRunScheduledSync`, `needsContinuousSync` and `validateSettings`. It requires a host that invokes those hooks, wakes collection after startup/settings changes, supports audit-only Action1 credential validation, and safely prevents overlapping scheduled/continuous runs. The released Marketplace 1.0.3 lacks these changes. The package is therefore gated at minimum Marketplace 1.0.4; release and verify the matching host changes before enabling installation for users. A version bump alone does not provide the required capabilities.
+The integration exports `canRunScheduledSync`, `needsContinuousSync` and `validateSettings`. It requires a host that invokes those hooks, wakes collection after startup/settings changes, supports audit-only Action1 credential validation, and safely prevents overlapping scheduled/continuous runs. Marketplace 1.0.3 lacks these changes. Marketplace 1.0.4 introduces the required hooks, so the package is gated at minimum Marketplace 1.0.4. A version bump alone does not provide the required capabilities.
 
 The preview supports Action1 API 3.0 only. Action1 timestamps without an explicit timezone are interpreted as UTC across regions, per the accepted product assumption. Explicit timestamp offsets are honored. Do not infer the source timezone from the host or browser.
 
