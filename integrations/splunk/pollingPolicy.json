@@ -1,0 +1,16 @@
+{
+  "defaultSchedule": "*/15 * * * *",
+  "minimumMinutes": 5,
+  "options": [
+    { "label": "Every 5 minutes", "cron": "*/5 * * * *" },
+    { "label": "Every 10 minutes", "cron": "*/10 * * * *" },
+    { "label": "Every 15 minutes (default)", "cron": "*/15 * * * *" },
+    { "label": "Every 20 minutes", "cron": "*/20 * * * *" },
+    { "label": "Every 30 minutes", "cron": "*/30 * * * *" },
+    { "label": "Every hour", "cron": "0 * * * *" },
+    { "label": "Every 2 hours", "cron": "0 */2 * * *" },
+    { "label": "Every 4 hours", "cron": "0 */4 * * *" },
+    { "label": "Every 12 hours", "cron": "0 */12 * * *" },
+    { "label": "Daily", "cron": "0 0 * * *" }
+  ]
+}

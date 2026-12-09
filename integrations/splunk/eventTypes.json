@@ -1,0 +1,20 @@
+[
+  "Login",
+  "Remote Connect",
+  "Remote Disconnect",
+  "Create User",
+  "Create Package",
+  "View Report",
+  "Download Agent",
+  "Download Deployer",
+  "Search",
+  "Export Report",
+  "POST",
+  "GET",
+  "PATCH",
+  "DELETE",
+  "Generate Recovery Code",
+  "Enable App-based MFA",
+  "Revert to Email-based MFA",
+  "Recover App-based MFA"
+]

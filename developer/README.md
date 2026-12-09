@@ -14,6 +14,7 @@ This directory contains integration developer materials that should not be loade
 - `docs/NOTIFICATION_WEBHOOKS.md`: failure webhook payloads and expectations
 - `docs/REVIEW_CHECKLIST.md`: pre-merge review checklist
 - `docs/INTEGRATION_REPO_STRATEGY.md`: repository and packaging strategy
+- [Splunk maintainer guide](splunk-maintainer-guide.md): architecture, tests and Marketplace host requirements
 
 Only real, loadable integrations belong in the repository root `integrations/` directory.
 
