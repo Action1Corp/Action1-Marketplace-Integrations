@@ -56,19 +56,18 @@ function decodeCursor(token, query) {
 }
 
 function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = createConnectWiseApi({ clientId }) } = {}) {
-  const validateConfiguration = async ({ input = {}, connection = {}, transport } = {}) => {
+  const validateConfiguration = async ({ input = {}, connection = {}, transport, logger } = {}) => {
     const settings = { ...connection, ...(input.settings || {}) };
     const connectionResult = validateConnectWiseConnection(settings);
     if (!connectionResult.ok) return connectionResult;
     if (input.mode === 'activation') return connectionResult;
     if (input.mode === 'test-connection') {
-      const configuredRoute = ['ServiceBoardId', 'InitialStatusId', 'TicketTypeId'].some((field) => String(setting(settings, field) || '').trim());
-      return configuredRoute ? validateRouting(api, transport, settings) : connectionResult;
+      return connectionResult;
     }
     if (input.mode === 'organization-eligibility') {
       const mapping = input.mapping || input.mappings?.[0];
       try {
-        const eligibility = await companyEligibility(api, transport, settings, mapping?.destinationId);
+        const eligibility = await companyEligibility(api, transport, settings, mapping?.destinationId, logger, 'ui-discovery');
         return eligibility.eligible
           ? { ok: true, errors: [] }
           : { ok: false, errors: [{ field: 'CompanyEligibility', message: eligibility.reason }] };
@@ -76,9 +75,10 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
         return { ok: false, errors: [{ field: 'CompanyEligibility', message: 'Company eligibility could not be verified. Ticket processing was skipped.' }] };
       }
     }
-    return validateRouting(api, transport, settings);
+    return validateRouting(api, transport, settings, logger);
   };
-  const testConnection = async ({ input = {}, transport } = {}) => {
+  const testConnection = async ({ input = {}, transport, logger } = {}) => {
+    const providerId = 'connectwise-psa';
     const settings = input.settings || {};
     const probes = [
       { path: '/system/info', expected: (data) => data && typeof data === 'object' && !Array.isArray(data) },
@@ -87,8 +87,10 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
     ];
     try {
       for (const probe of probes) {
-        const result = await api.request({ transport, connection: settings, path: probe.path, query: probe.query });
-        if (!probe.expected(result.data)) return { ok: false, code: 'CONNECTWISE_INVALID_PROBE_RESPONSE', message: 'ConnectWise returned an unexpected response during the connection test.' };
+        const result = await api.request({ transport, connection: settings, path: probe.path, query: probe.query, logger, connectionTest: true, providerId });
+        if (!probe.expected(result.data)) {
+          return { ok: false, code: 'CONNECTWISE_INVALID_PROBE_RESPONSE', message: 'ConnectWise returned an unexpected response during the connection test.' };
+        }
       }
       return { ok: true, message: 'ConnectWise connection test succeeded.' };
     } catch (error) {
@@ -96,24 +98,24 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
     }
   };
 
-  const discover = async ({ input = {}, connection = {}, transport } = {}) => {
+  const discover = async ({ input = {}, connection = {}, transport, logger } = {}) => {
     const settings = { ...connection, ...(input.settings || {}) };
     const kind = String(input.kind || '');
     try {
       if (kind === 'company-statuses') {
-        const response = await api.request({ transport, connection: settings, path: '/company/companies/statuses', query: { pageSize: 1000 } });
+        const response = await api.request({ logger, purpose: 'ui-discovery', transport, connection: settings, path: '/company/companies/statuses', query: { pageSize: 1000 } });
         if (!Array.isArray(response.data) || response.data.length > 500) throw safeError('CONNECTWISE_DISCOVERY_TOO_LARGE', 'The ConnectWise status list exceeds the supported size.');
         return { options: response.data.map((row) => toOption(row, {
           disallowSavingFlag: row.disallowSavingFlag === true,
           inactiveFlag: row.inactiveFlag === true
         })).filter(Boolean).slice(0, 500) };
       }
-      if (kind === 'mapping-destinations') return await discoverCompanies(api, transport, settings, input);
+      if (kind === 'mapping-destinations') return await discoverCompanies(api, transport, settings, input, logger);
       if (kind === 'company-eligibility') {
         const ids = Array.isArray(input.companyIds) ? input.companyIds.slice(0, 100) : [];
         const options = [];
         for (const id of ids) {
-          const eligibility = await companyEligibility(api, transport, settings, id);
+          const eligibility = await companyEligibility(api, transport, settings, id, logger, 'ui-discovery');
           if (eligibility.company) options.push({ id: String(id), label: eligibility.company.name || String(id), metadata: eligibility.metadata });
           else options.push({ id: String(id), label: String(id), metadata: eligibility.metadata });
         }
@@ -124,7 +126,7 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
       if (['board-statuses', 'board-types', 'board-subtypes', 'board-items', 'type-subtype-item-associations'].includes(kind)) encodeId(input.boardId);
       const path = typeof definition.path === 'function' ? definition.path(input) : definition.path;
       const query = { pageSize: 1000, ...(definition.conditions ? { conditions: definition.conditions } : {}) };
-      const response = await api.request({ transport, connection: settings, path, query });
+      const response = await api.request({ logger, purpose: 'ui-discovery', transport, connection: settings, path, query });
       if (!Array.isArray(response.data)) throw safeError('CONNECTWISE_DISCOVERY_RESPONSE_INVALID', 'ConnectWise returned an unexpected discovery response.');
       let rows = response.data;
       if (definition.active) rows = rows.filter(definition.active);
@@ -141,6 +143,13 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
       if (options.length > 500) throw safeError('CONNECTWISE_DISCOVERY_TOO_LARGE', 'This list is too large to load safely. Refine discovery and try again.');
       return { options };
     } catch (error) {
+      try {
+        await logger?.warn?.('ConnectWise discovery failed', {
+          resource: kind || 'unknown',
+          category: /CURSOR|PAGINATION/i.test(String(error?.code || '')) ? 'pagination_failure' : /RESPONSE|NORMALIZ/i.test(String(error?.code || '')) ? 'normalization_failure' : 'discovery_failure',
+          failureStage: 'discovery'
+        });
+      } catch {}
       throw safeError(error.code || 'CONNECTWISE_DISCOVERY_FAILED', error.message || 'ConnectWise discovery failed.');
     }
   };
@@ -347,7 +356,38 @@ function validateCreatePayload(payload) {
 }
 
 function refId(value) { return value && typeof value === 'object' ? String(value.id ?? '') : value === null || value === undefined ? '' : String(value); }
-async function validateRouting(api, transport, connection) {
+function routingValidationReason(error) {
+  const field = String(error?.field || '');
+  const message = String(error?.message || '').toLowerCase();
+  if (field === 'TicketConfiguration') return 'discovery_or_transport_failure';
+  if (message.includes('required')) return 'missing_required_value';
+  if (message.includes('cannot also')) return 'conflicts_with_initial_status';
+  if (message.includes('combination')) return 'incompatible_type_subtype_item';
+  if (message.includes('closed')) return 'closed_or_inactive_status';
+  if (message.includes('unavailable')) return 'selection_not_in_discovery';
+  return 'invalid_selection';
+}
+
+async function logRoutingValidation(logger, errors, writesAttempted = false) {
+  if (!logger || typeof logger.warn !== 'function') return;
+  try {
+    await logger.warn('ConnectWise Ticket Configuration validation failed', {
+      stage: 'routing-validation',
+      providerId: 'connectwise-psa',
+      errors: errors.map((error) => ({
+        field: String(error?.field || 'TicketConfiguration'),
+        reason: routingValidationReason(error)
+      })),
+      checks: ['ServiceBoardId', 'InitialStatusId', 'TicketTypeId', 'TicketSubtypeId', 'TicketItemId', 'PriorityId', 'SourceId', 'AdditionalClosedStatusIds']
+        .filter((field) => errors.some((error) => error?.field === field))
+        .map((field) => ({ field, status: 'failed' })),
+      savedConnectionResolved: true,
+      writesAttempted
+    });
+  } catch {}
+}
+
+async function validateRouting(api, transport, connection, logger) {
   const boardId = String(setting(connection, 'ServiceBoardId') || '').trim();
   const statusId = String(setting(connection, 'InitialStatusId') || '').trim();
   const typeId = String(setting(connection, 'TicketTypeId') || '').trim();
@@ -355,13 +395,33 @@ async function validateRouting(api, transport, connection) {
   if (!boardId) errors.push({ field: 'ServiceBoardId', message: 'Service Board is required.' });
   if (!statusId) errors.push({ field: 'InitialStatusId', message: 'Initial Ticket Status is required.' });
   if (!typeId) errors.push({ field: 'TicketTypeId', message: 'Ticket Type is required.' });
-  if (errors.length) return { ok: false, errors };
+  if (errors.length) {
+    await logRoutingValidation(logger, errors);
+    return { ok: false, errors };
+  }
   try {
     const [boards, statuses, types] = await Promise.all([
-      api.request({ transport, connection, path: '/service/boards', query: { conditions: 'inactiveFlag=false and projectFlag=false', pageSize: 1000 } }),
-      api.request({ transport, connection, path: `/service/boards/${encodeId(boardId)}/statuses`, query: { pageSize: 1000 } }),
-      api.request({ transport, connection, path: `/service/boards/${encodeId(boardId)}/types`, query: { conditions: 'inactiveFlag=false', pageSize: 1000 } })
+      api.request({ logger, purpose: 'save-validation', transport, connection, path: '/service/boards', query: { conditions: 'inactiveFlag=false and projectFlag=false', pageSize: 1000 } }),
+      api.request({ logger, purpose: 'save-validation', transport, connection, path: `/service/boards/${encodeId(boardId)}/statuses`, query: { pageSize: 1000 } }),
+      api.request({ logger, purpose: 'save-validation', transport, connection, path: `/service/boards/${encodeId(boardId)}/types`, query: { conditions: 'inactiveFlag=false', pageSize: 1000 } })
     ]);
+    try {
+      await logger?.info?.('ConnectWise save-validation discovery completed', {
+        purpose: 'save-validation',
+        resources: [
+          { resource: 'service-boards', records: Array.isArray(boards.data) ? boards.data.length : 0, shape: Array.isArray(boards.data) ? 'array' : 'unexpected' },
+          { resource: 'board-statuses', records: Array.isArray(statuses.data) ? statuses.data.length : 0, shape: Array.isArray(statuses.data) ? 'array' : 'unexpected' },
+          { resource: 'board-types', records: Array.isArray(types.data) ? types.data.length : 0, shape: Array.isArray(types.data) ? 'array' : 'unexpected' }
+        ]
+      });
+      if (![boards.data, statuses.data, types.data].every(Array.isArray)) {
+        await logger?.warn?.('ConnectWise save-validation discovery response shape invalid', {
+          purpose: 'save-validation',
+          category: 'unexpected_response_shape',
+          failureStage: 'response-normalization'
+        });
+      }
+    } catch {}
     const board = (Array.isArray(boards.data) ? boards.data : []).find((row) => String(row.id) === boardId && row.inactiveFlag !== true && row.projectFlag !== true);
     const status = (Array.isArray(statuses.data) ? statuses.data : []).find((row) => String(row.id) === statusId && row.inactive !== true && row.closedStatus !== true);
     const type = (Array.isArray(types.data) ? types.data : []).find((row) => String(row.id) === typeId && row.inactiveFlag !== true);
@@ -371,7 +431,7 @@ async function validateRouting(api, transport, connection) {
     const subtypeId = String(setting(connection, 'TicketSubtypeId') || '').trim();
     const itemId = String(setting(connection, 'TicketItemId') || '').trim();
     if ((subtypeId || itemId) && board) {
-      const associationResponse = await api.request({ transport, connection, path: `/service/boards/${encodeId(boardId)}/typeSubTypeItemAssociations`, query: { pageSize: 1000 } });
+      const associationResponse = await api.request({ logger, purpose: 'save-validation', transport, connection, path: `/service/boards/${encodeId(boardId)}/typeSubTypeItemAssociations`, query: { pageSize: 1000 } });
       const associations = Array.isArray(associationResponse.data) ? associationResponse.data : [];
       const compatible = associations.some((row) => String(refId(row.type)) === typeId
         && (subtypeId ? String(refId(row.subType)) === subtypeId : !refId(row.subType))
@@ -381,7 +441,7 @@ async function validateRouting(api, transport, connection) {
     for (const [field, endpoint] of [['PriorityId', '/service/priorities'], ['SourceId', '/service/sources']]) {
       const id = String(setting(connection, field) || '').trim();
       if (!id) continue;
-      const response = await api.request({ transport, connection, path: endpoint, query: { conditions: 'inactiveFlag=false', pageSize: 1000 } });
+      const response = await api.request({ logger, purpose: 'save-validation', transport, connection, path: endpoint, query: { pageSize: 1000 } });
       if (!(Array.isArray(response.data) ? response.data : []).some((row) => String(row.id) === id && row.inactiveFlag !== true)) errors.push({ field, message: 'The selected option is unavailable.' });
     }
     const additional = String(setting(connection, 'AdditionalClosedStatusIds') || '').split(',').map((id) => id.trim()).filter(Boolean);
@@ -389,10 +449,39 @@ async function validateRouting(api, transport, connection) {
       errors.push({ field: 'AdditionalClosedStatusIds', message: 'One or more selected additional statuses are unavailable.' });
     }
     if (additional.includes(statusId)) errors.push({ field: 'AdditionalClosedStatusIds', message: 'Initial Ticket Status cannot also be selected as an additional completed status.' });
+    if (errors.length) await logRoutingValidation(logger, errors);
     return { ok: errors.length === 0, errors };
-  } catch {
-    return { ok: false, errors: [{ field: 'TicketConfiguration', message: 'ConnectWise routing choices could not be validated. Refresh discovery and try again.' }] };
+    } catch (error) {
+    try {
+      await logger?.warn?.('ConnectWise routing validation exception', {
+        stage: 'routing-validation',
+          category: routingFailureCategory(error),
+          failureStage: routingFailureStage(error)
+      });
+    } catch {}
+    const errors = [{ field: 'TicketConfiguration', message: 'ConnectWise routing choices could not be validated. Refresh discovery and try again.' }];
+    await logRoutingValidation(logger, errors);
+    return { ok: false, errors };
   }
+}
+function routingFailureCategory(error) {
+  const code = String(error?.code || '').toUpperCase();
+  if (code.includes('AUTHENTICATION')) return 'authentication';
+  if (code.includes('PERMISSION')) return 'authorization';
+  if (code.includes('RATE_LIMIT')) return 'rate_limit';
+  if (code.includes('TIMEOUT')) return 'timeout';
+  if (code.includes('HTTP_ERROR')) return 'http_error';
+  if (code.includes('SERVICE_ERROR')) return 'http_5xx';
+  if (code.includes('JSON')) return 'invalid_json';
+  if (code.includes('NETWORK') || code.includes('TRANSPORT')) return 'network';
+  if (code.includes('DISCOVERY') || code.includes('NORMALIZ')) return 'discovery_normalization';
+  return 'internal';
+}
+function routingFailureStage(error) {
+  const code = String(error?.code || '').toUpperCase();
+  if (code.includes('HTTP') || code.includes('AUTHENTICATION') || code.includes('PERMISSION') || code.includes('RATE_LIMIT') || code.includes('NETWORK') || code.includes('TIMEOUT')) return 'http-transport';
+  if (code.includes('JSON') || code.includes('DISCOVERY') || code.includes('NORMALIZ')) return 'discovery-normalization';
+  return 'routing-validation';
 }
 function companyStatusId(row) { return refId(row?.status); }
 function eligibilityResult(company, status) {
@@ -403,27 +492,27 @@ function eligibilityResult(company, status) {
   if (status.disallowSavingFlag) return { eligible: false, eligibilityKnown: true, eligibilityReason: 'This company status does not allow tickets.' };
   return { eligible: true, eligibilityKnown: true, eligibilityReason: '' };
 }
-async function companyEligibility(api, transport, connection, id) {
+async function companyEligibility(api, transport, connection, id, logger, purpose = 'sync') {
   if (!/^\d{1,20}$/.test(String(id || ''))) return { eligible: false, reason: 'Company eligibility could not be verified.', metadata: { eligible: false, eligibilityKnown: false, eligibilityReason: 'Company eligibility could not be verified.' } };
   const [companies, statuses] = await Promise.all([
-    api.request({ transport, connection, path: `/company/companies/${encodeURIComponent(String(id))}` }),
-    api.request({ transport, connection, path: '/company/companies/statuses', query: { pageSize: 1000 } })
+    api.request({ logger, purpose, transport, connection, path: `/company/companies/${encodeURIComponent(String(id))}` }),
+    api.request({ logger, purpose, transport, connection, path: '/company/companies/statuses', query: { pageSize: 1000 } })
   ]);
   const company = companies.data && !Array.isArray(companies.data) ? companies.data : null;
   const status = (Array.isArray(statuses.data) ? statuses.data : []).find((row) => String(row.id) === companyStatusId(company));
   const result = eligibilityResult(company, status);
   return { ...result, reason: result.eligibilityReason, company, metadata: { ...result, ...(company?.identifier ? { identifier: String(company.identifier).slice(0, 160) } : {}) } };
 }
-async function discoverCompanies(api, transport, connection, input) {
+async function discoverCompanies(api, transport, connection, input, logger) {
   const query = String(input.query || '').trim().replace(/\s+/g, ' ');
   if (/[\u0000-\u001f\u007f'%]/.test(query)) throw safeError('CONNECTWISE_SEARCH_INVALID', 'This search contains characters that cannot be safely sent to ConnectWise.');
   const pageSize = Number.isInteger(input.pageSize) ? Math.min(input.pageSize, 500) : 50;
   const pageId = decodeCursor(input.continuationToken, query);
-  const statusesResponse = await api.request({ transport, connection, path: '/company/companies/statuses', query: { pageSize: 1000 } });
+  const statusesResponse = await api.request({ logger, purpose: 'ui-discovery', transport, connection, path: '/company/companies/statuses', query: { pageSize: 1000 } });
   const statuses = Array.isArray(statusesResponse.data) ? statusesResponse.data : [];
   const conditions = [`deletedFlag=false`, ...(query ? [`name like '%${query}%'`] : [])].join(' and ');
   const response = await api.request({
-    transport, connection, path: '/company/companies', headers: { 'pagination-type': 'forward-only' },
+    logger, purpose: 'ui-discovery', transport, connection, path: '/company/companies', headers: { 'pagination-type': 'forward-only' },
     query: { conditions, pageSize, ...(pageId ? { pageId } : {}) }
   });
   if (!Array.isArray(response.data)) throw safeError('CONNECTWISE_DISCOVERY_RESPONSE_INVALID', 'ConnectWise returned an unexpected company list.');

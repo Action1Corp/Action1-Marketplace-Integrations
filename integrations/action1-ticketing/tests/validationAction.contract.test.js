@@ -1,4 +1,7 @@
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { actions } = require('../actions');
 const { validate } = require('../validate');
 const { PROVIDER_ADAPTER_OPERATIONS, PROVIDER_ADAPTER_CONTRACT_MAJOR } = require('../providerAdapterContract');
@@ -42,6 +45,7 @@ async function run() {
   assert.strictEqual(httpCalls, 0, 'incomplete connection settings fail before read-only probes');
 
   const connectWiseHttpCalls = [];
+  const hostLoggerCalls = [];
   const connectWiseContext = {
     settings: { async get() { return ''; }, async set() { throw new Error('Test Connection must not save settings'); } },
     http: async (request) => {
@@ -50,6 +54,11 @@ async function run() {
       if (path.endsWith('/system/info')) return { status: 200, data: { version: 'synthetic' } };
       if (path.endsWith('/service/boards') || path.endsWith('/company/companies')) return { status: 200, data: [] };
       throw new Error(`Unexpected synthetic request ${request.method} ${path}`);
+    },
+    logger: {
+      info: (...args) => hostLoggerCalls.push(['info', ...args]),
+      warn: (...args) => hostLoggerCalls.push(['warn', ...args]),
+      error: (...args) => hostLoggerCalls.push(['error', ...args])
     }
   };
   const uiActionBody = {
@@ -68,6 +77,38 @@ async function run() {
   });
   assert.strictEqual(connectWiseResult.ok, true, 'Marketplace handler request reaches ConnectWise Test Connection using its actual settings/payload envelope');
   assert.deepStrictEqual(connectWiseHttpCalls.map((request) => new URL(request.url).pathname.slice(new URL(request.url).pathname.indexOf('/apis/3.0') + 9)), ['/system/info', '/service/boards', '/company/companies']);
+  connectWiseHttpCalls.length = 0;
+  const hostnameResult = await actions['validate-configuration'](connectWiseContext, {
+    settings: {
+      ...uiActionBody.settings,
+      TicketingProvider_connectwise_psa_ApiRegion: 'CUSTOM',
+      TicketingProvider_connectwise_psa_CustomServer: 'api-staging.connectwisedev.com'
+    },
+    payload: uiActionBody.payload || {}
+  });
+  assert.strictEqual(hostnameResult.ok, true, 'Hostname-only Custom Server reaches ConnectWise Test Connection through the Marketplace action boundary');
+  assert.deepStrictEqual(connectWiseHttpCalls.map((request) => new URL(request.url).pathname.slice(new URL(request.url).pathname.indexOf('/apis/3.0') + 9)), ['/system/info', '/service/boards', '/company/companies']);
+  const previousDataDir = process.env.DATA_DIR;
+  const runtimeLogRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'action1-ticketing-test-'));
+  process.env.DATA_DIR = runtimeLogRoot;
+  try {
+    await actions['validate-configuration'](connectWiseContext, {
+      settings: uiActionBody.settings,
+      payload: uiActionBody.payload || {}
+    });
+    const runtimeLog = fs.readFileSync(path.join(runtimeLogRoot, 'action1-ticketing-logs', 'action1-ticketing-runtime.log'), 'utf8');
+    assert(runtimeLog.includes('ConnectWise Test Connection started'), 'Test Connection diagnostics must reach the Marketplace runtime log');
+    assert(!runtimeLog.includes('Connection validation diagnostic revision: CV-DIAG-1'), 'Temporary validation diagnostic marker must be absent');
+    assert(runtimeLog.includes('ConnectWise Test Connection probe'), 'probe diagnostics must reach the Marketplace runtime log');
+    assert(runtimeLog.includes('ConnectWise Test Connection succeeded'), 'completion diagnostics must reach the Marketplace runtime log');
+    assert(!runtimeLog.includes('synthetic-public-key') && !runtimeLog.includes('synthetic-private-key'));
+    assert.deepStrictEqual(hostLoggerCalls, [], 'Test Connection diagnostics must not be duplicated through context.logger');
+  } finally {
+    if (previousDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previousDataDir;
+    fs.rmSync(runtimeLogRoot, { recursive: true, force: true });
+  }
+
 }
 
 run().catch((error) => { console.error(error); process.exit(1); });

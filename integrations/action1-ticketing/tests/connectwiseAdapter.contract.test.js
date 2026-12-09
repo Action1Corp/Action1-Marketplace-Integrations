@@ -44,6 +44,18 @@ async function run() {
   assert(calls.every((call) => call.method === 'GET'));
   assert(calls.every((call) => !call.url.includes('/tickets')));
 
+  const diagnosticLogs = [];
+  const diagnosticResult = await adapter.testConnection({
+    input: { settings: createConnection() },
+    logger: { info: (...args) => diagnosticLogs.push(args), warn: (...args) => diagnosticLogs.push(args) },
+    transport: probeTransport
+  });
+  assert.strictEqual(diagnosticResult.ok, true);
+  assert.strictEqual(diagnosticLogs.length, 3);
+  const diagnosticText = JSON.stringify(diagnosticLogs);
+  assert(diagnosticText.includes('ConnectWise Test Connection probe'));
+  assert(!diagnosticText.includes('public') && !diagnosticText.includes('private'));
+
   const incomplete = await adapter.validateConfiguration({ input: { mode: 'full-provider', settings: createConnection() } });
   assert.strictEqual(incomplete.ok, false, 'routing is not implemented in Slice 7.1');
   const discovered = await adapter.discover({ input: { kind: 'service-boards' }, connection: createConnection(), transport: probeTransport });
@@ -152,6 +164,9 @@ async function run() {
     assert(index <= 1, 'Test Connection stops at the first failed probe');
     assert(!JSON.stringify(result).includes('private'));
   }
+
+  const auth401 = await adapter.testConnection({ input: { settings: createConnection() }, transport: async () => ({ status: 401, data: 'authentication required' }) });
+  assert.strictEqual(auth401.code, 'CONNECTWISE_AUTHENTICATION_FAILED');
 
   console.log('ConnectWise adapter contract tests passed.');
 }

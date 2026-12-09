@@ -1,6 +1,6 @@
 const schema = require('./ui/settingsSchema.json');
 const { INITIAL_PROVIDER_ID } = require('./providerRegistry');
-const { validateConnectWiseConnection } = require('./providers/connectwiseApi');
+const { normalizeConnectWiseCustomServer, validateConnectWiseConnection } = require('./providers/connectwiseApi');
 
 const ACTIVE_PROVIDER_KEY = 'TicketingActiveProvider';
 const SECRET_MASK = '***';
@@ -91,12 +91,16 @@ function normalizeProviderSettings(providerId, input, definitions = PROVIDER_UI_
     const key = buildProviderSettingKey(providerId, field.key);
     const value = source[key];
     if (value === undefined) continue;
-    if (!isValidSettingValue(field, value)) {
-      throw new Error('ticketing_provider_setting_invalid');
+    const isCustomServerField = providerId === INITIAL_PROVIDER_ID && field.key === 'CustomServer';
+    if (!isCustomServerField && !isValidSettingValue(field, value)) {
+      throw Object.assign(new Error('ticketing_provider_setting_invalid'), { code: 'provider_setting_invalid', field: key });
     }
     if (field.type === 'secret' && (value === SECRET_MASK || source[SECRET_MODE_KEY]?.[key] === 'stored')) continue;
-    if (field.required && !String(value ?? '').trim()) throw new Error('ticketing_provider_setting_required');
-    values[key] = value === null ? '' : String(value);
+    if (field.required && !String(value ?? '').trim()) throw Object.assign(new Error('ticketing_provider_setting_required'), { code: 'provider_setting_required', field: key });
+    const normalizedValue = value === null ? '' : String(value);
+    values[key] = isCustomServerField && normalizedValue.trim()
+      ? normalizeConnectWiseCustomServer(normalizedValue)
+      : normalizedValue;
   }
   return values;
 }
@@ -136,13 +140,13 @@ async function saveProviderSettings(context, request = {}, options = {}) {
     const schemaField = schema.find((field) => field.key === key);
     const value = input[key];
     if (!schemaField || !isValidSettingValue(schemaField, value)) {
-      return { ok: false, message: 'One or more settings are invalid.' };
+      return { ok: false, code: 'common_setting_invalid', field: key, message: 'One or more settings are invalid.' };
     }
     common[key] = value === null ? '' : String(value);
   }
   let providerValues;
   try { providerValues = normalizeProviderSettings(providerId, input, definitions); }
-  catch (error) { return { ok: false, message: error.message === 'ticketing_provider_setting_required' ? 'A required ticketing connection setting is missing.' : 'One or more provider settings are invalid.' }; }
+  catch (error) { return { ok: false, code: error.code || 'provider_setting_invalid', ...(error.field ? { field: error.field } : {}), message: error.message === 'ticketing_provider_setting_required' ? 'A required ticketing connection setting is missing.' : 'One or more provider settings are invalid.' }; }
 
   const fieldsByKey = new Map(definition.fields.map((field) => [buildProviderSettingKey(providerId, field.key), field]));
   const providerKeys = Array.from(fieldsByKey.keys());

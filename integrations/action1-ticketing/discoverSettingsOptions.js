@@ -6,6 +6,7 @@ const {
   sanitizeMessage,
   trimValue
 } = require('./haloApi');
+const { emit } = require('./runtimeDiagnostics');
 
 async function discover(context, request = {}) {
   const { INITIAL_PROVIDER_ID, resolveProvider, createProviderDispatcher } = require('./providerRegistry');
@@ -22,6 +23,13 @@ async function discover(context, request = {}) {
         const value = draft[key];
         settings[key] = field.type === 'secret' && (value === '***' || value === undefined || draft._secretModes?.[key] === 'stored') ? saved[key] : (value ?? saved[key] ?? '');
       }
+      await emit(request?.diagnostics?.logger, 'info', 'Settings resolution completed', {
+        operation: 'ui-discovery',
+        providerId,
+        savedConnectionResolved: true,
+        storedSecretResolved: Boolean(String(settings[buildProviderSettingKey(providerId, 'PrivateApiKey')] || '').trim()),
+        routingSettingsPresent: ['ServiceBoardId', 'InitialStatusId', 'TicketTypeId'].some((field) => Boolean(String(settings[buildProviderSettingKey(providerId, field)] || '').trim()))
+      });
       const boardId = String(settings[buildProviderSettingKey(providerId, 'ServiceBoardId')] || '').trim();
       const kindInputs = [
         { kind: 'service-boards' }, { kind: 'priorities' }, { kind: 'sources' }, { kind: 'company-statuses' },
@@ -33,7 +41,7 @@ async function discover(context, request = {}) {
       const dispatcher = createProviderDispatcher();
       const optionsByKind = {};
       for (const input of kindInputs) {
-        const result = await dispatcher.invoke({ providerId, operation: 'discover', input: { ...input, settings }, connection: settings, transport: context?.http, logger: context?.logger });
+        const result = await dispatcher.invoke({ providerId, operation: 'discover', input: { ...input, settings }, connection: settings, transport: context?.http, logger: request?.diagnostics?.logger || context?.logger });
         if (result?.ok === false) throw new Error(result.message || 'ConnectWise discovery failed.');
         optionsByKind[input.kind] = result.options || [];
       }

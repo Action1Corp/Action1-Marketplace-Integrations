@@ -11,6 +11,7 @@ const {
 const { validate } = require('../validate');
 const { activateProvider } = require('../activateProvider');
 const { PROVIDER_REGISTRY } = require('../providerRegistry');
+const { createConnectWiseAdapter } = require('../providers/connectwisePsaAdapter');
 
 const providerId = 'connectwise-psa';
 const key = (field) => buildProviderSettingKey(providerId, field);
@@ -98,6 +99,13 @@ async function run() {
   assert.strictEqual(invalidSave.ok, false);
   assert.strictEqual(rejected.writes.length, 0, 'invalid custom URL is rejected before any settings write');
 
+  const hostnameSave = makeContext();
+  const hostnameSaved = await saveProviderSettings(hostnameSave, { providerId, settings: {
+    ...valid, [key('ApiRegion')]: 'CUSTOM', [key('CustomServer')]: '  api-staging.connectwisedev.com  '
+  } });
+  assert.strictEqual(hostnameSaved.ok, true, 'hostname-only Custom Server can be saved');
+  assert.strictEqual(hostnameSave.values[key('CustomServer')], 'https://api-staging.connectwisedev.com');
+
   const localMissing = await validate(makeContext(), { providerId, settings: {} });
   assert.strictEqual(localMissing.ok, false);
   const probe = probeTransport();
@@ -109,6 +117,17 @@ async function run() {
   assert.strictEqual(probe.calls.length, 3);
   assert.deepStrictEqual(testContext.writes, [], 'Test Connection does not save or activate settings');
   assert(!JSON.stringify(testResult).includes('saved-private-key'));
+
+  const adapter = createConnectWiseAdapter({ api: { request: async ({ path }) => {
+    if (path === '/system/info') return { data: { version: 'synthetic' } };
+    return { data: [] };
+  } } });
+  const routingDraft = { ...valid, [key('ServiceBoardId')]: '1' };
+  const routingValidation = await adapter.validateConfiguration({
+    input: { settings: routingDraft, mode: 'test-connection' },
+    connection: {}, transport: async () => { throw new Error('routing validation must not call transport'); }
+  });
+  assert.deepStrictEqual(routingValidation, { ok: true, errors: [] }, 'Test Connection ignores partial routing values');
 
   const failing = probeTransport([{ status: 400, data: 'Invalid Token' }]);
   const notActivated = makeContext({

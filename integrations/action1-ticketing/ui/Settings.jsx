@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import settingsSchema from './settingsSchema.json';
 import { UI_PROVIDER_REGISTRY, isUiProviderAvailable, listSelectableProviders } from './providerRegistry';
 import { hasUnsavedProviderSettings, isCurrentProviderRequest, restoreViewedProviderSettings } from './providerSettingsState.mjs';
+import { buildConnectionPayload, hasSavedConnection, shouldShowUnavailableProvider } from './connectionState.mjs';
 import {
   getEffectiveSettingValue as resolveEffectiveSettingValue,
   serializeSettingValue as resolveSerializedSettingValue,
@@ -307,6 +308,7 @@ function Settings({ integration }) {
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [connectionExpanded, setConnectionExpanded] = useState(true);
+  const [replacePrivateKey, setReplacePrivateKey] = useState(false);
   const [closedStatusesMenuOpen, setClosedStatusesMenuOpen] = useState(false);
   const closedStatusesMenuRef = useRef(null);
   const [discoveryState, setDiscoveryState] = useState({
@@ -338,25 +340,24 @@ function Settings({ integration }) {
   const selectableProviders = listSelectableProviders();
   const supportsValidation = Boolean(isUiProviderAvailable(viewedProvider) && meta?.operations?.validate);
   const viewedProviderSettingKeys = viewedProvider?.settingsKeys || viewedProvider?.settingKeys || (viewedProvider?.fields || []).map((field) => field.settingKey || `TicketingProvider_${viewedProvider.providerId.replace(/-/g, '_')}_${field.key}`);
-  const customServerKey = 'TicketingProvider_connectwise_psa_CustomServer';
-  const requiredConnectionKeys = (viewedProvider?.connectionSettingKeys || viewedProviderSettingKeys).filter((key) => key !== customServerKey);
-  const isCustomServerMissing = viewedProviderId === 'connectwise-psa'
-    && String(settings.TicketingProvider_connectwise_psa_ApiRegion || '') === 'CUSTOM'
-    && !String(settings[customServerKey] || '').trim()
-    && !storedSecrets[customServerKey];
-  const isConnectionConfigured = Boolean(isUiProviderAvailable(viewedProvider) && requiredConnectionKeys.length
-    && requiredConnectionKeys.every((key) => String(settings[key] || '').trim() || storedSecrets[key])
-    && !isCustomServerMissing);
+  const isConnectionConfigured = hasSavedConnection({
+    providerId: viewedProviderId,
+    provider: viewedProvider,
+    savedSettings: savedSettingsSnapshot,
+    storedSecrets
+  });
   const hasUnsavedEdits = hasUnsavedProviderSettings(settings, savedSettingsSnapshot);
   const requestGeneration = useRef(0);
   const settingsRef = useRef(settings);
   const viewedProviderRef = useRef(viewedProviderId);
   useEffect(() => { settingsRef.current = settings; viewedProviderRef.current = viewedProviderId; }, [settings, viewedProviderId]);
 
-  const buildActionPayload = (currentSettings) => {
+  const buildActionPayload = (currentSettings, { includeConnection = true } = {}) => {
     const payload = { _secretModes: {} };
     const providerKeys = viewedProviderSettingKeys;
-    for (const setting of settingsSchema.filter((row) => row.key !== 'TicketingActiveProvider')) {
+    const schemaKeys = new Set(settingsSchema.map((setting) => setting.key));
+    const connectionKeys = new Set(viewedProvider?.connectionSettingKeys || []);
+    for (const setting of settingsSchema.filter((row) => row.key !== 'TicketingActiveProvider' && (includeConnection || !connectionKeys.has(row.key)))) {
       const value = getEffectiveValue(setting, currentSettings);
       if (sensitiveSettings.has(setting.key) && value === SECRET_MASK) {
         payload._secretModes[setting.key] = 'stored';
@@ -365,10 +366,15 @@ function Settings({ integration }) {
       payload[setting.key] = serializeSettingValue(setting, currentSettings);
     }
     for (const key of providerKeys) {
+      if (!includeConnection && connectionKeys.has(key)) continue;
       if (sensitiveSettings.has(key) && currentSettings[key] === SECRET_MASK) payload._secretModes[key] = 'stored';
-      else if (currentSettings[key] !== undefined) payload[key] = currentSettings[key];
+      else if (currentSettings[key] !== undefined && !schemaKeys.has(key)) payload[key] = currentSettings[key];
     }
     return payload;
+  };
+
+  const buildConnectionActionPayload = (currentSettings) => {
+    return buildConnectionPayload(currentSettings, viewedProvider?.connectionSettingKeys || [], sensitiveSettings, SECRET_MASK);
   };
 
   const loadDiscovery = async (settingsSnapshot, options = {}) => {
@@ -447,12 +453,14 @@ function Settings({ integration }) {
         setSettings(nextSettings);
         setSavedSettingsSnapshot(nextSettings);
         setStoredSecrets(data.storedSecrets || {});
-        setConnectionExpanded(!CONNECTION_SETTING_KEYS.every((key) => {
-          if (key === 'TicketingClientSecret') {
-            return Boolean(data.storedSecrets?.[key] || String(nextSettings[key] || '').trim());
-          }
-          return Boolean(String(nextSettings[key] || '').trim());
-        }));
+         const initialProvider = UI_PROVIDER_REGISTRY[nextActiveProvider];
+         setConnectionExpanded(!hasSavedConnection({
+           providerId: nextActiveProvider,
+           provider: initialProvider,
+           savedSettings: nextSettings,
+           storedSecrets: data.storedSecrets || {}
+         }));
+         setReplacePrivateKey(false);
 
         loadDiscovery(nextSettings, { silent: true });
       })
@@ -489,10 +497,12 @@ function Settings({ integration }) {
 
   const save = async (event) => {
     event.preventDefault();
+    setMessage('');
+    setValidationResult(null);
     const response = await fetch(`/api/integrations/${integration}/actions/save-provider-settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ providerId: viewedProviderId, settings: buildActionPayload(settings) })
+      body: JSON.stringify({ settings: buildActionPayload(settings, { includeConnection: false }), payload: { providerId: viewedProviderId } })
     });
     const result = await response.json().catch(() => ({}));
     if (response.ok && result.ok !== false) {
@@ -502,8 +512,26 @@ function Settings({ integration }) {
     setMessage(response.ok && result.ok !== false ? 'Settings saved successfully.' : result.message || 'Unable to save settings.');
   };
 
+  const saveConnection = async () => {
+    setMessage('');
+    setValidationResult(null);
+    const response = await fetch(`/api/integrations/${integration}/actions/save-provider-settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: buildConnectionActionPayload(settings), payload: { providerId: viewedProviderId } })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && result.ok !== false) {
+      setSavedSettingsSnapshot(settings);
+      setReplacePrivateKey(false);
+      setConnectionExpanded(false);
+    }
+    setMessage(response.ok && result.ok !== false ? 'Settings saved successfully.' : result.message || 'Unable to save settings.');
+  };
+
   const validate = async () => {
     setValidating(true);
+    setMessage('');
     setValidationResult(null);
     const requestId = ++requestGeneration.current;
     const snapshotFingerprint = JSON.stringify(settings);
@@ -512,7 +540,7 @@ function Settings({ integration }) {
       const response = await fetch(`/api/integrations/${integration}/actions/validate-configuration`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: buildActionPayload(settings), payload: { providerId: viewedProviderId } })
+        body: JSON.stringify({ settings: buildConnectionActionPayload(settings), payload: { providerId: viewedProviderId } })
       });
       const data = await response.json();
       if (isCurrentProviderRequest(requestIdentity, { providerId: viewedProviderRef.current, generation: requestGeneration.current, settingsFingerprint: JSON.stringify(settingsRef.current) })) setValidationResult(data);
@@ -525,7 +553,9 @@ function Settings({ integration }) {
 
   const cancelConnectionEdit = () => {
     setSettings(savedSettingsSnapshot);
+    setMessage('');
     setValidationResult(null);
+    setReplacePrivateKey(false);
     setConnectionExpanded(false);
   };
 
@@ -537,6 +567,7 @@ function Settings({ integration }) {
     const restored = restoreViewedProviderSettings(savedSettingsSnapshot, nextProviderId, providerKeys);
     setSettings(restored);
     setViewedProviderId(nextProviderId);
+    setMessage('');
     setValidationResult(null);
     setDiscoveryState({ loading: false, error: '', loaded: false, data: { teams: [], ticketTypes: [], statuses: [], categories: [], ticketTypeDetail: null } });
   };
@@ -1162,42 +1193,55 @@ function Settings({ integration }) {
         </p>
       </div>
       <form onSubmit={save} style={pageStyles.form}>
-        <div className="glass-panel">
-          <h3 style={pageStyles.cardTitle}>Connection</h3>
-          <p style={{ margin: '0.35rem 0 0.8rem', color: '#526173' }}>Configure the ticketing system used by this integration.</p>
-          <label style={{ display: 'grid', gap: '0.35rem', maxWidth: 440 }}>
-            <span>Ticketing System</span>
-            <select value={viewedProviderId} onChange={(event) => changeViewedProvider(event.target.value)} disabled={selectableProviders.length === 0}>
-              {[...Object.values(UI_PROVIDER_REGISTRY)].map((provider) => (
-                <option key={provider.providerId} value={provider.providerId} disabled={!provider.available}>
-                  {provider.label}{isUiProviderAvailable(provider) ? '' : ' — unavailable in this version'}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p style={{ margin: '0.8rem 0', color: '#526173' }}>
-            Active ticketing system: {activeProvider?.label || activeProviderId}{activeProvider?.available ? '' : ' (not configured or unavailable)'}
-          </p>
-          {isUiProviderAvailable(viewedProvider) ? (
+        <div className="glass-panel" style={{ padding: 0, overflow: 'hidden' }}>
+          <div style={{ padding: '1.25rem 1.5rem', borderBottom: connectionExpanded ? '1px solid var(--border-color)' : 0 }}>
+            {connectionExpanded ? (
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start' }}>
+                <div>
+                  <h3 style={pageStyles.cardTitle}>Connection</h3>
+                  <p style={{ margin: '0.35rem 0 0', color: '#526173' }}>Connect the ticketing system this integration creates and updates tickets in.</p>
+                </div>
+                <span style={{ borderRadius: 999, padding: '0.35rem 0.7rem', background: isConnectionConfigured ? '#E4F5E9' : '#F0F1F3', color: isConnectionConfigured ? '#16733A' : '#4B5563', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  <span style={{ color: isConnectionConfigured ? '#239447' : '#9CA3AF' }}>●</span>&nbsp; {isConnectionConfigured ? 'Connected · editing' : 'Not connected'}
+                </span>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: '48px 1fr auto auto', gap: '1rem', alignItems: 'center' }}>
+                <div aria-hidden="true" style={{ width: 44, height: 44, borderRadius: 8, display: 'grid', placeItems: 'center', background: '#EEF3FB', color: '#0645AD', fontSize: '1.5rem' }}>♧</div>
+                <div>
+                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}><h3 style={{ ...pageStyles.cardTitle, margin: 0 }}>Connection</h3><span style={{ borderRadius: 999, padding: '0.25rem 0.6rem', background: '#E4F5E9', color: '#16733A', fontWeight: 700, fontSize: '0.85rem' }}>●&nbsp; Connected</span></div>
+                  <div style={{ marginTop: '0.25rem', color: '#526173' }}><strong style={{ color: '#111827' }}>{viewedProvider?.label}</strong>&nbsp; · {String(settings.TicketingProvider_connectwise_psa_ApiRegion || '') === 'CUSTOM' ? settings.TicketingProvider_connectwise_psa_CustomServer : ({ NA: 'North America', EU: 'Europe', AU: 'Australia' }[settings.TicketingProvider_connectwise_psa_ApiRegion] || 'Configured server')}</div>
+                </div>
+                <button className="btn-secondary" type="button" onClick={validate} disabled={validating}>{validating ? 'Testing connection...' : 'Test connection'}</button>
+                <button className="btn-secondary" type="button" onClick={() => setConnectionExpanded(true)}>✎&nbsp; Edit</button>
+              </div>
+            )}
+          </div>
+          {!shouldShowUnavailableProvider({ providerId: viewedProviderId, registry: UI_PROVIDER_REGISTRY }) ? (
             <>
-              {viewedProvider.ConnectionFields ? <viewedProvider.ConnectionFields settings={settings} setSettings={setSettings} storedSecrets={storedSecrets} /> : null}
-              {connectionExpanded && <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.8rem', flexWrap: 'wrap' }}>
-                <button className="btn-primary" type="submit">Save Settings</button>
-                <button className="btn-secondary" type="button" onClick={validate} disabled={validating}>{validating ? 'Testing connection...' : 'Test Connection'}</button>
-                {isConnectionConfigured && <button className="btn-secondary" type="button" onClick={cancelConnectionEdit}>Cancel</button>}
+              {connectionExpanded && <div style={{ padding: '1.25rem 1.5rem 1rem' }}>
+                {isConnectionConfigured && <div style={{ marginBottom: '1rem', padding: '0.7rem 0.9rem', borderRadius: 6, background: '#EAF1FC', color: '#0645AD' }}>The current connection stays active until you save your changes.</div>}
+                <label style={{ display: 'grid', gap: '0.35rem', fontWeight: 700 }}><span>Ticketing system <span aria-hidden="true">*</span></span><select aria-label="Ticketing system" required value={viewedProviderId} onChange={(event) => changeViewedProvider(event.target.value)} disabled={selectableProviders.length === 0}>{Object.values(UI_PROVIDER_REGISTRY).map((provider) => <option key={provider.providerId} value={provider.providerId} disabled={!provider.available}>{provider.label}{isUiProviderAvailable(provider) ? '' : ' — unavailable in this version'}</option>)}</select></label>
+                {viewedProvider.ConnectionFields ? <viewedProvider.ConnectionFields settings={settings} setSettings={setSettings} storedSecrets={storedSecrets} editing={isConnectionConfigured} replacePrivateKey={replacePrivateKey} onReplaceKey={() => { setReplacePrivateKey(true); setSettings((current) => ({ ...current, TicketingProvider_connectwise_psa_PrivateApiKey: '' })); }} /> : null}
               </div>}
-              {!connectionExpanded && <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                <button className="btn-secondary" type="button" onClick={() => setConnectionExpanded(true)}>Change Settings</button>
-                <button className="btn-secondary" type="button" onClick={validate} disabled={validating}>{validating ? 'Testing connection...' : 'Test Connection'}</button>
+              {connectionExpanded && <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'center', padding: '1rem 1.5rem', borderTop: '1px solid var(--border-color)' }}>
+                <button className="btn-secondary" type="button" onClick={validate} disabled={validating}>{validating ? 'Testing connection...' : 'Test connection'}</button>
+                <div style={{ display: 'flex', gap: '0.75rem' }}>
+                  {isConnectionConfigured && <button className="btn-secondary" type="button" onClick={cancelConnectionEdit}>Cancel</button>}
+                  <button className="btn-primary" type="button" onClick={saveConnection}>{isConnectionConfigured ? 'Save changes' : 'Save settings'}</button>
+                </div>
               </div>}
-              {viewedProviderId !== activeProviderId && isConnectionConfigured && <button className="btn-primary" type="button" onClick={makeActive}>Make active</button>}
+              {!connectionExpanded && <div style={{ padding: '1rem 1.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', padding: '1rem', border: '1px solid #E5E7EB', borderRadius: 8 }}>
+                  <div><small>Company ID</small><div>{settings.TicketingProvider_connectwise_psa_CompanyId}</div></div>
+                  <div><small>Public API key</small><div>{String(settings.TicketingProvider_connectwise_psa_PublicApiKey || '').replace(/(.{4}).*/, '$1••••')}</div></div>
+                  <div><small>Private API key</small><div>Stored securely</div></div>
+                </div>
+              </div>}
             </>
-          ) : <div role="status" style={{ color: '#8A4B00' }}>
-            <p>This ticketing system is not available in this package version. No destination fields are configured, and synchronization cannot use it.</p>
-            <button className="btn-secondary" type="button" disabled title="A connection test is unavailable until this provider is implemented">Test Connection</button>
-          </div>}
-          {validationResult && <p role="status" style={{ color: validationResult.ok ? '#15803D' : '#B42318' }}>{validationResult.message}</p>}
-          {message && <p role="status">{message}</p>}
+          ) : <div role="status" style={{ padding: '1.25rem', color: '#8A4B00' }}>This ticketing system is not available in this package version.</div>}
+          {validationResult && <p role="status" style={{ margin: '0 1.5rem 1rem', color: validationResult.ok ? '#15803D' : '#B42318' }}>{validationResult.message}</p>}
+          {message && <p role="status" style={{ margin: '0 1.5rem 1rem' }}>{message}</p>}
         </div>
         {Object.entries(grouped).map(([groupName, fields]) => {
           if (groupName === 'Ticket Routing') {

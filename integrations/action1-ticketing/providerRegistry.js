@@ -46,8 +46,13 @@ function createProviderDispatcher(registry = PROVIDER_REGISTRY) {
   return Object.freeze({
     async invoke(request = {}) {
       const { providerId, operation } = request;
+      const logger = request.logger;
+      try { await logger?.info?.('Provider operation started', { providerId, operation }); } catch {}
       const resolved = resolveProvider(providerId, registry);
-      if (!resolved.ok) throw createSafeError(resolved.error);
+      if (!resolved.ok) {
+        try { await logger?.warn?.('Provider resolution failed', { providerId, operation, category: resolved.error?.code || 'provider_unavailable' }); } catch {}
+        throw createSafeError(resolved.error);
+      }
       if (!PROVIDER_ADAPTER_OPERATIONS.includes(operation)) {
         throw new ProviderContractError('provider_operation_unsupported', 'The ticketing system operation is not supported.');
       }
@@ -65,8 +70,11 @@ function createProviderDispatcher(registry = PROVIDER_REGISTRY) {
       };
       try {
         const result = await resolved.descriptor.adapter[operation](operationInput);
-        return validateProviderOperationResult(operation, result, operationInput.input);
+        const normalized = validateProviderOperationResult(operation, result, operationInput.input);
+        try { await logger?.info?.('Provider operation completed', { providerId, operation, status: normalized.ok === false ? 'failed' : 'succeeded' }); } catch {}
+        return normalized;
       } catch (error) {
+        try { await logger?.warn?.('Provider operation failed', { providerId, operation, category: error.code || 'provider_operation_failed' }); } catch {}
         if (error instanceof ProviderContractError) throw error;
         throw createSafeError(normalizeProviderError(error, operation));
       }

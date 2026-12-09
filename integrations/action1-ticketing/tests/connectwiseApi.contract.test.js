@@ -14,9 +14,11 @@ async function run() {
   assert.strictEqual(resolveConnectWiseBaseUrl(baseConnection), 'https://api-na.myconnectwise.net/v4_6_release/apis/3.0');
   assert.strictEqual(resolveConnectWiseBaseUrl({ ...baseConnection, ApiRegion: 'EU' }), 'https://api-eu.myconnectwise.net/v4_6_release/apis/3.0');
   assert.strictEqual(resolveConnectWiseBaseUrl({ ...baseConnection, ApiRegion: 'AU' }), 'https://api-au.myconnectwise.net/v4_6_release/apis/3.0');
+  assert.strictEqual(resolveConnectWiseBaseUrl({ ...baseConnection, ApiRegion: 'CUSTOM', CustomServer: 'api-staging.connectwisedev.com' }), 'https://api-staging.connectwisedev.com/v4_6_release/apis/3.0');
+  assert.strictEqual(resolveConnectWiseBaseUrl({ ...baseConnection, ApiRegion: 'CUSTOM', CustomServer: '  api-staging.connectwisedev.com  ' }), 'https://api-staging.connectwisedev.com/v4_6_release/apis/3.0');
   assert.strictEqual(resolveConnectWiseBaseUrl({ ...baseConnection, ApiRegion: 'CUSTOM', CustomServer: 'https://psa.example.test' }), 'https://psa.example.test/v4_6_release/apis/3.0');
   for (const CustomServer of [
-    'http://psa.example.test', 'https://user:pass@psa.example.test',
+    'HTTP://psa.example.test', 'http://psa.example.test', 'https://user:pass@psa.example.test',
     'https://psa.example.test/path', 'https://psa.example.test/?q=x',
     'https://psa.example.test/#frag', 'https://127.0.0.1'
   ]) {
@@ -64,6 +66,9 @@ async function run() {
     transport: async () => response(400, 'Invalid Token'), connection: baseConnection, path: '/system/info'
   }), (error) => error.code === 'CONNECTWISE_AUTHENTICATION_FAILED' && error.statusCode === 400);
   await assert.rejects(() => api.request({
+    transport: async () => response(401, { message: 'authentication required' }), connection: baseConnection, path: '/system/info'
+  }), (error) => error.code === 'CONNECTWISE_AUTHENTICATION_FAILED' && error.statusCode === 401);
+  await assert.rejects(() => api.request({
     transport: async () => response(403, { message: 'not permitted' }), connection: baseConnection, path: '/service/boards'
   }), (error) => error.code === 'CONNECTWISE_PERMISSION_DENIED');
   await assert.rejects(() => api.request({
@@ -78,6 +83,15 @@ async function run() {
     transport: async () => { throw Object.assign(new Error('synthetic-network-secret'), { code: 'ETIMEDOUT' }); },
     connection: baseConnection, path: '/system/info'
   }), (error) => error.code === 'CONNECTWISE_NETWORK_ERROR' && !error.message.includes('synthetic-network-secret'));
+
+  const logEntries = [];
+  await api.request({
+    transport: async () => response(200, { version: 'synthetic' }), connection: baseConnection, path: '/system/info',
+    logger: { info: (...args) => logEntries.push(args), warn: (...args) => logEntries.push(args) }, connectionTest: true
+  });
+  const serializedLogs = JSON.stringify(logEntries);
+  assert(serializedLogs.includes('"route":"/system/info"'), 'diagnostics use a sanitized route template rather than the full URL');
+  assert(!serializedLogs.includes('private') && !serializedLogs.includes('synthetic-action1-client-id'));
 
   console.log('ConnectWise API contract tests passed.');
 }
