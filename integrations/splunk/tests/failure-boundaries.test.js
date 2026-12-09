@@ -4,13 +4,13 @@ const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
-const { sync, status } = require('../integrations/splunk/pipeline');
+const { sync, status } = require('../pipeline');
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(fs.readFileSync(path.join(__dirname, '../integrations/splunk/migrations/001_create_pipeline.sql'), 'utf8'));
-  sqlite.exec(fs.readFileSync(path.join(__dirname, '../integrations/splunk/migrations/003_bootstrap_progress.sql'), 'utf8'));
-  sqlite.exec(fs.readFileSync(path.join(__dirname, '../integrations/splunk/migrations/004_continuous_backfill.sql'), 'utf8'));
+  sqlite.exec(fs.readFileSync(path.join(__dirname, '../migrations/001_create_pipeline.sql'), 'utf8'));
+  sqlite.exec(fs.readFileSync(path.join(__dirname, '../migrations/003_bootstrap_progress.sql'), 'utf8'));
+  sqlite.exec(fs.readFileSync(path.join(__dirname, '../migrations/004_continuous_backfill.sql'), 'utf8'));
   const settings = { SplunkLiveForwardingEnabled: 'true', SplunkHecUrl: 'https://splunk.example.test/services/collector/event', SplunkHecToken: 'synthetic-hec-token', SplunkIndex: 'synthetic_audit', SplunkSourceOffset: '+00:00' };
   const context = { settings: { get: async k => settings[k], all: async () => settings }, action1: { getCredentials: async () => ({ baseUrl: 'https://app.action1.com/api/3.0', apiKey: 'synthetic-client', apiSecret: 'synthetic-secret' }) },
     db: { run: async (sql, args = []) => sqlite.prepare(sql).run(...args), get: async (sql, args = []) => sqlite.prepare(sql).get(...args), all: async (sql, args = []) => sqlite.prepare(sql).all(...args) } };

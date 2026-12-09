@@ -2,7 +2,7 @@
   "id": "splunk",
   "name": "Splunk Audit Integration",
   "vendor": "Splunk",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "status": "preview",
   "marketplaceApiVersion": "1.0",
   "minimumMarketplaceVersion": "1.0.4",
@@ -11,9 +11,31 @@
   "icon_color": "#65A637",
   "entry": "index.js",
   "actions": [
-    { "id": "validate-configuration", "kind": "validate", "label": "Validate Connections", "placement": "settings" },
-    { "id": "sync", "kind": "sync", "label": "Collect and Forward Audit Events", "placement": "dashboard", "retries": 0 },
-    { "id": "pipeline-status", "label": "Pipeline Status", "placement": "dashboard", "history": false, "preventConcurrent": false },
-    { "id": "list-organizations", "label": "Load Action1 Organizations", "history": false, "preventConcurrent": false }
+    {
+      "id": "validate-configuration",
+      "kind": "validate",
+      "label": "Validate Connections",
+      "placement": "settings"
+    },
+    {
+      "id": "sync",
+      "kind": "sync",
+      "label": "Collect and Forward Audit Events",
+      "placement": "dashboard",
+      "retries": 0
+    },
+    {
+      "id": "pipeline-status",
+      "label": "Pipeline Status",
+      "placement": "dashboard",
+      "history": false,
+      "preventConcurrent": false
+    },
+    {
+      "id": "list-organizations",
+      "label": "Load Action1 Organizations",
+      "history": false,
+      "preventConcurrent": false
+    }
   ]
 }
