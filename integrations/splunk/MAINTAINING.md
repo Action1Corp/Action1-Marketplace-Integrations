@@ -16,7 +16,7 @@ Set `SPLUNK_TEST_EXPECT_FRESH=true` only when checking default saved values. Set
 
 ## Marketplace compatibility
 
-The integration exports `canRunScheduledSync`, `needsContinuousSync` and `validateSettings`. It requires a host that invokes those hooks, wakes collection after startup/settings changes, supports audit-only Action1 credential validation, and safely prevents overlapping scheduled/continuous runs. The released Marketplace 1.0.3 lacks these changes. The package is therefore gated at minimum Marketplace 1.0.4; release and verify the matching host changes before enabling installation for users. A version bump alone does not provide the required capabilities.
+The integration exports `canRunScheduledSync`, `needsContinuousSync` and `validateSettings`. It requires a host that invokes those hooks, wakes collection after startup/settings changes, supports audit-only Action1 credential validation, and safely prevents overlapping scheduled/continuous runs. Marketplace 1.0.3 lacks these changes. Marketplace 1.0.4 introduces the required hooks, so the package is gated at minimum Marketplace 1.0.4. A version bump alone does not provide the required capabilities.
 
 The preview supports Action1 API 3.0 only. Action1 timestamps without an explicit timezone are interpreted as UTC across regions, per the accepted product assumption. Explicit timestamp offsets are honored. Do not infer the source timezone from the host or browser.
 
