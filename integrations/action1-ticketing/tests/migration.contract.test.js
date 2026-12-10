@@ -18,6 +18,7 @@ function run() {
   assert(mappingSql.includes('destination_id TEXT NOT NULL'), 'mapping migration should use neutral destination identity');
   assert(mappingSql.includes('enabled INTEGER NOT NULL DEFAULT 1'), 'mapping migration should include enabled flag');
   assert(mappingSql.includes('action1_ticketing_org_client_mappings(provider_id, action1_org_id)'), 'mapping uniqueness should be scoped by provider');
+  assert(mappingSql.includes('action1_ticketing_org_client_mappings(provider_id, destination_id)'), 'destination uniqueness should be scoped by provider');
   assert(mappingSql.includes('action1_ticketing_org_client_mappings(provider_id, enabled)'), 'mapping enabled lookup should be scoped by provider');
   assert(!mappingSql.includes('halo_client_id'), 'new mapping schema should not persist Halo-specific destination columns');
 

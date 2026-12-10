@@ -33,17 +33,13 @@ function run() {
   assert(source.includes('Use Action1 Ticketing default status'), 'Settings.jsx should offer the explicit Halo default status option');
   assert(source.includes('Use Action1 Ticketing default category'), 'Settings.jsx should offer the explicit Halo default category option');
   assert(source.includes('Select ticket type'), 'Settings.jsx should use a friendly required ticket type placeholder');
-  assert(source.includes('CONNECTION_SETTING_KEYS'), 'Settings.jsx should define the required Action1 Ticketing connection-setting keys');
-  assert(source.includes('setConnectionExpanded(!hasSavedConnection'), 'Settings.jsx should expand the connection form when no persisted connection exists');
-  assert(!source.includes('Client Secret:'), 'Settings.jsx should not expose Client Secret in the collapsed connection summary');
-  assert(source.includes('Edit'), 'Settings.jsx should allow expanding the collapsed connection summary');
-  assert(source.includes('cancelConnectionEdit'), 'Settings.jsx should provide a cancel flow for configured connections');
-  assert(source.includes('hasSavedConnection'), 'Settings.jsx should derive configured-state detection from persisted provider state');
-  assert(source.includes("setSavedSettingsSnapshot(settings);"), 'Settings.jsx should preserve a saved settings snapshot for cancel/revert behavior');
-  assert(source.includes("setSettings(savedSettingsSnapshot);"), 'Settings.jsx should restore the saved connection values when canceling edits');
-  assert(source.includes("validating ? 'Testing connection...' : 'Test Connection'"), 'Settings.jsx should expose standalone-style connection re-validation controls');
-  assert(source.includes('body: JSON.stringify({ settings: buildConnectionActionPayload(settings), payload: { providerId: viewedProviderId } })'), 'Test Connection must forward providerId in the Marketplace handler payload envelope');
-  assert(source.includes('payload: { providerId: viewedProviderId }'), 'Settings actions must place providerId inside the Marketplace payload envelope');
+  assert(source.includes('hasSavedConnection'), 'Settings should gate provider discovery on the saved connection');
+  assert(source.includes('Connection required'), 'Settings should explain when Connection is not configured');
+  assert(source.includes('Configure and save a ticketing system connection before setting up ticket routing.'), 'Settings should explain its connection dependency');
+  assert(source.includes('Go to Connection →'), 'Settings should link to the Connection route');
+  assert(!source.includes('ConnectionFields'), 'Settings should not render Connection controls');
+  assert(!source.includes('save-provider-settings'), 'Settings should not invoke custom settings persistence');
+  assert(source.includes("fetch('/api/settings'"), 'Settings Save should use the standard Marketplace settings API');
   assert(source.includes('Ticket Routing &amp; Lifecycle'), 'Settings.jsx should render the combined Ticket Routing & Lifecycle section title');
   assert(source.includes('Signal Filters'), 'Settings.jsx should render one visible Signal Filters section');
   assert(source.includes("if (groupName === 'Lifecycle') {\n            const lifecycleSetting"), 'Settings.jsx should keep lifecycle policy in the shared Ticket Routing & Lifecycle section');
@@ -63,10 +59,6 @@ function run() {
   assert(!source.includes('Hold Ctrl or Cmd to select multiple statuses.'), 'Settings.jsx should not rely on native multi-select listbox instructions');
   assert(!source.includes('Close When Signal Clears'), 'Settings.jsx should not expose TicketingCloseWhenSignalClears as a visible operator control');
   assert(!source.includes('Create New When Linked Ticket Is Closed'), 'Settings.jsx should not expose TicketingCreateNewWhenLinkedClosed as a visible operator control');
-  assert(source.includes('TicketingResourceServer'), 'Settings.jsx should continue using TicketingResourceServer for connection UX');
-  assert(source.includes('TicketingAuthorisationServer'), 'Settings.jsx should continue using TicketingAuthorisationServer for connection UX');
-  assert(source.includes('TicketingClientId'), 'Settings.jsx should continue using TicketingClientId for connection UX');
-  assert(source.includes('TicketingClientSecret'), 'Settings.jsx should continue using TicketingClientSecret for connection UX');
   assert(source.includes('Select a Action1 Ticketing ticket type for Action1-created tickets.'), 'Settings.jsx should include the standalone-style Ticket Routing guidance copy');
   assert(source.includes('INLINE_TOOLTIP_KEYS'), 'Settings.jsx should define the tooltip-backed help-field list for routing and lifecycle fields');
   assert(source.includes('action1-ticketing-info-tip'), 'Settings.jsx should render standalone-style info tooltip affordances');
@@ -122,10 +114,8 @@ function run() {
   assert(source.includes("form: {\n    display: 'grid',\n    gap: '0.5rem'\n  }"), 'Settings.jsx should give top-level settings cards the same shared vertical gap inside the form shell');
   assert(source.includes("cardTitle: {\n    margin: 0,\n    fontSize: '1.125rem'"), 'Settings.jsx should define the shared section-heading typography baseline');
   assert(source.includes('<h1 className="page-title" style={pageStyles.title}>Settings</h1>'), 'Settings.jsx should render a page-level Settings title');
-  assert(source.includes('Configure the ticketing connection, routing, shared lifecycle behavior, and Action1 signal rules used by this integration.'), 'Settings.jsx should render the shared page-level Settings description');
-  assert(source.includes('Ticketing system'), 'Settings.jsx should expose the viewed Ticketing System selector');
-  assert(source.includes('activeProviderId') && source.includes('viewedProviderId'), 'Settings.jsx should distinguish viewed and active providers');
-  assert(source.includes('activate-provider'), 'Settings.jsx should use the tracked provider activation action');
+  assert(source.includes('Configure ticket routing, lifecycle behavior, Action1 signal rules, and diagnostics.'), 'Settings.jsx should render the approved page-level Settings description');
+  assert(source.includes('activeProviderId') && source.includes('viewedProviderId'), 'Settings should use the persisted active provider for discovery');
   assert(source.includes('action1-ticketing-settings-bottom-spacer'), 'Settings.jsx should render an explicit bottom spacer before the shared Save Settings button');
   assert(source.includes("style={{ height: 12 }}"), 'Settings.jsx should tighten the bottom spacer before the shared Save Settings action');
 
@@ -139,20 +129,10 @@ function run() {
   assert(lifecycleIndex !== -1 && closedIndex < lifecycleIndex, 'Settings.jsx should place Existing Open Ticket Behavior below the routing controls');
   assert(refreshIndex !== -1 && lifecycleIndex < refreshIndex, 'Settings.jsx should place Refresh Discovery below the lifecycle radio choices');
 
-  assert(source.includes('viewedProvider.ConnectionFields'), 'Settings.jsx should render the provider connection extension in the shared form');
-  assert(source.includes('buildConnectionActionPayload'), 'Connection save should submit only provider connection fields');
-  assert(source.includes('buildActionPayload(settings, { includeConnection: false })'), 'Page-level Save must exclude provider Connection fields');
-  assert(source.includes('const schemaKeys = new Set(settingsSchema.map((setting) => setting.key));'), 'Payload builder must know schema-backed provider keys');
-  assert(source.includes('!schemaKeys.has(key)'), 'Provider pass-through must not overwrite schema-backed effective values');
-  assert(source.includes('onClick={saveConnection}'), 'Connection save should not submit the page-wide Ticket Configuration form');
-  assert(source.includes('Connected · editing'), 'Configured Connection should expose the approved editing state');
-  assert(source.includes('The current connection stays active until you save your changes.'), 'Editing should preserve the active connection banner');
-  assert(source.includes('Stored securely'), 'Collapsed Connection should describe the private key without exposing it');
-  assert(!source.includes('Last verified'), 'Collapsed Connection must not render Last Verified');
-  assert(source.includes('Save changes'), 'Editing should expose the approved Save changes action');
-  assert(source.includes('setReplacePrivateKey(true)'), 'Private key replacement must be explicit');
-  assert(source.includes('onClick={() => setConnectionExpanded(true)}'), 'Settings.jsx should preserve the connection edit workflow for configured providers');
-  assert(source.includes('Test Connection'), 'Settings.jsx should preserve the read-only test action for configured providers');
+  assert(source.includes('buildSettingsSettingsPayload'), 'Settings Save should construct a page-owned payload');
+  assert(source.includes("fetch('/api/settings'"), 'Settings Save should post to the standard API');
+  assert(!source.includes('buildConnectionActionPayload'), 'Settings must not own connection validation or persistence');
+  assert(!source.includes('save-provider-settings'), 'Settings must not call the custom Save action');
 
   const signalFiltersIndex = source.indexOf('Signal Filters');
   const ticketModeIndex = source.indexOf('Ticket creation mode');
@@ -160,7 +140,7 @@ function run() {
   const signalFiltersBlockEnd = source.indexOf('const renderSettingControl = (setting) => {', signalFiltersBlockStart);
   const signalFiltersBlock = signalFiltersBlockStart === -1 ? '' : source.slice(signalFiltersBlockStart, signalFiltersBlockEnd === -1 ? undefined : signalFiltersBlockEnd);
   const bottomSpacerIndex = source.indexOf('action1-ticketing-settings-bottom-spacer');
-  const finalSaveButtonIndex = source.lastIndexOf('<button className="btn-primary" type="submit">Save Settings</button>');
+  const finalSaveButtonIndex = source.lastIndexOf("type=\"submit\" disabled={saving}");
   assert(signalFiltersIndex !== -1 && ticketModeIndex !== -1, 'Settings.jsx should include Signal Filters and ticket mode together');
   assert(signalFiltersBlock.includes('Ticket creation mode'), 'Settings.jsx should place grouped ticket mode inside the Signal Filters section renderer');
   assert(signalFiltersBlock.includes('TicketingMaxOpenTicketsPerOrganization'), 'Settings.jsx should place max-open safeguards inside the Signal Filters section renderer');

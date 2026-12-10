@@ -20,6 +20,13 @@
       "requiresWrite": true
     },
     {
+      "id": "connection",
+      "label": "Connection",
+      "path": "connection",
+      "icon": "Plug",
+      "requiresWrite": true
+    },
+    {
       "id": "settings",
       "label": "Settings",
       "path": "settings",

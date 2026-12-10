@@ -14,7 +14,7 @@ const server = await createServer({
 
 try {
   const { default: ConnectionFields } = await server.ssrLoadModule('/integrations/action1-ticketing/ui/providers/ConnectWiseConnectionFields.jsx');
-  const fields = (region) => renderToStaticMarkup(createElement(ConnectionFields, {
+  const fields = (region, editing = false) => renderToStaticMarkup(createElement(ConnectionFields, {
     settings: {
       TicketingProvider_connectwise_psa_ApiRegion: region,
       TicketingProvider_connectwise_psa_CompanyId: 'tenant',
@@ -22,6 +22,7 @@ try {
       TicketingProvider_connectwise_psa_PrivateApiKey: '***'
     },
     setSettings() {},
+    editing,
     storedSecrets: { TicketingProvider_connectwise_psa_PrivateApiKey: true }
   }));
 
@@ -34,9 +35,14 @@ try {
   assert.doesNotMatch(standard, /Client ID|synthetic-action1-client-id/);
   assert.doesNotMatch(standard, /Custom server URL/);
 
+  const saved = fields('NA', true);
+  assert.match(saved, /Saved and hidden/);
+  assert.match(saved, /Replace key/);
+  assert.doesNotMatch(saved, /\*\*\*/);
+
   const custom = fields('CUSTOM');
   assert.match(custom, /Custom HTTPS Server/);
-  assert.match(custom, /type="url"/);
+  assert.match(custom, /type="text"/);
   console.log('ConnectWise ConnectionFields behavior tests passed.');
 } finally {
   await server.close();

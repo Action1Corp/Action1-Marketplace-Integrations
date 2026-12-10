@@ -14,5 +14,8 @@ CREATE TABLE IF NOT EXISTS action1_ticketing_org_client_mappings (
 CREATE UNIQUE INDEX IF NOT EXISTS action1_ticketing_idx_mappings_provider_action1_org
   ON action1_ticketing_org_client_mappings(provider_id, action1_org_id);
 
+CREATE UNIQUE INDEX IF NOT EXISTS action1_ticketing_idx_mappings_provider_destination
+  ON action1_ticketing_org_client_mappings(provider_id, destination_id);
+
 CREATE INDEX IF NOT EXISTS action1_ticketing_idx_mappings_provider_enabled
   ON action1_ticketing_org_client_mappings(provider_id, enabled);

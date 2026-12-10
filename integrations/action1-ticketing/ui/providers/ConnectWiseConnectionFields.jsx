@@ -15,7 +15,7 @@ function ConnectWiseConnectionFields({ settings = {}, setSettings, storedSecrets
   const regionControl = <select aria-label="API Region / Server" required value={region} onChange={(event) => update('ApiRegion', event.target.value)} style={common}>
     <option value="">Select a server</option><option value="NA">North America</option><option value="EU">Europe</option><option value="AU">Australia</option><option value="CUSTOM">Custom server</option>
   </select>;
-  const customServerControl = <input aria-label="Custom HTTPS Server" type="url" required placeholder="https://psa.example.com" value={value('CustomServer')} onChange={(event) => update('CustomServer', event.target.value)} style={common} />;
+  const customServerControl = <input aria-label="Custom HTTPS Server" type="text" required placeholder="https://psa.example.com" value={value('CustomServer')} onChange={(event) => update('CustomServer', event.target.value)} style={common} />;
   const companyControl = <input aria-label="PSA Company ID" required value={value('CompanyId')} onChange={(event) => update('CompanyId', event.target.value)} style={common} />;
   const publicKeyControl = <input aria-label="Public API Key" required value={value('PublicApiKey')} onChange={(event) => update('PublicApiKey', event.target.value)} style={common} />;
   const privateKeyControl = editing && hasStoredPrivateKey && !replacePrivateKey
@@ -23,7 +23,7 @@ function ConnectWiseConnectionFields({ settings = {}, setSettings, storedSecrets
       <span style={{ color: '#526173' }}>⌑&nbsp; Saved and hidden</span>
       <button type="button" onClick={onReplaceKey} style={{ border: 0, background: 'transparent', color: '#0645AD', fontWeight: 700, cursor: 'pointer' }}>Replace key</button>
     </div>
-    : <input aria-label="Private API Key" type="password" autoComplete="new-password" required value={value('PrivateApiKey') === SECRET_MASK ? '' : value('PrivateApiKey')} onChange={(event) => update('PrivateApiKey', event.target.value)} style={common} />;
+    : <input aria-label="Private API Key" type="password" autoComplete="new-password" required={!hasStoredPrivateKey} value={value('PrivateApiKey') === SECRET_MASK ? '' : value('PrivateApiKey')} onChange={(event) => update('PrivateApiKey', event.target.value)} style={common} />;
   return <div style={{ display: 'grid', gap: '1rem', marginTop: '1rem' }}>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
       {field('API Region / Server', regionControl)}
