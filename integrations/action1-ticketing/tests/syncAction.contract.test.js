@@ -95,8 +95,6 @@ async function runTicketingSync(context, request) {
     ...createInMemorySyncDependencies(),
     async runtimeConfigLoader(runtimeContext) {
       const config = await loadRuntimeConfig(runtimeContext);
-      config.ticketDestination.ticketTypeId = 'synthetic-ticket-type';
-      config.ticketDestination.closedStatusIds = ['synthetic-closed-status'];
       config.providerSettings = { providerFixtureCredential: 'synthetic-run-secret' };
       return config;
     }
@@ -135,8 +133,6 @@ function createSyncContext(overrides = {}) {
           TicketingAuthorisationServer: 'https://halo.example.com/auth',
           TicketingClientId: 'halo-client-id',
           TicketingClientSecret: 'halo-client-secret',
-          TicketingTicketTypeId: '35',
-          TicketingClosedStatusIds: '900',
           TicketingOfflineEnabled: 'true',
           TicketingOfflineThresholdDays: '7',
           TicketingRebootRequiredEnabled: 'true',

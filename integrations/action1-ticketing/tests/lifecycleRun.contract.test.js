@@ -688,7 +688,9 @@ async function runEndpointUpdatePayloadFormatsFriendlySlaAndUsesUpdatesConsoleLi
   assert.ok(rendered.details.includes('org=e1f36170-ae17-11f0-94b4-4bdbbcb1d790'), 'endpoint UPDATE details should include the Action1 org id exactly once');
   assert.ok(!rendered.details.includes('org=e1f36170-ae17-11f0-94b4-4bdbbcb1d7900'), 'endpoint UPDATE details should not append an extra character to the org id');
   assert.ok(rendered.details.includes('ent=no'), 'endpoint UPDATE details should preserve ent=no');
-  assert.ok(rendered.details.includes('filter=2023-10%2520Update%2520for%2520Windows%252011%2520for%2520x64-based%2520Systems%2520%28KB4023057%29'), 'endpoint UPDATE details should double-encode the update name filter the way the Action1 console expects');
+  const endpointUpdatesLink = rendered.details.split(/\r?\n/).find((line) => line.startsWith('https://app.na-2.action1.com/console/updates?'));
+  assert.ok(endpointUpdatesLink, 'endpoint UPDATE details should include an Action1 updates URL');
+  assert.strictEqual(new URL(endpointUpdatesLink).searchParams.get('filter'), '2023-10 Update for Windows 11 for x64-based Systems (KB4023057)', 'endpoint UPDATE filter should parse to the original update name');
   assert.ok(!rendered.details.includes('filter=BoxOne'), 'endpoint UPDATE details should not keep using the endpoint name as the filter');
 }
 
@@ -707,7 +709,7 @@ async function runGroupedUpdatePayloadFormatsFriendlySlaAndUsesUpdatesConsoleLin
   assert.ok(rendered.details.includes('/console/updates?'), 'grouped UPDATE details should use the main Action1 updates console URL');
   assert.ok(rendered.problemUrl.includes('/console/updates?'), 'grouped UPDATE problem URL should use the main Action1 updates console URL');
   assert.ok(rendered.problemUrl.startsWith('https://app.na-2.action1.com/console/updates?'), 'grouped UPDATE problem URL should use the regional Action1 Console origin');
-  assert.ok(rendered.problemUrl.includes('filter=2023-10%2520Update%2520for%2520Windows%252011%2520for%2520x64-based%2520Systems%2520%28KB4023057%29'), 'grouped UPDATE problem URL should double-encode the update name filter');
+  assert.strictEqual(new URL(rendered.problemUrl).searchParams.get('filter'), '2023-10 Update for Windows 11 for x64-based Systems (KB4023057)', 'grouped UPDATE filter should parse to the original update name');
 }
 
 function runAllAction1ConsoleLinksUseRegionalOriginTest() {

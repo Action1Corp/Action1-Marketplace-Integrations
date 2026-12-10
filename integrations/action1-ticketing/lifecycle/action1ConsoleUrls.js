@@ -22,7 +22,7 @@ function buildAction1UpdatesConsoleUrl(apiBaseUrl, orgId, updateName) {
     update_type: UPDATE_CONSOLE_UPDATE_TYPES,
     org,
     ent: 'no',
-    filter: encodeURIComponent(filterValue)
+    filter: filterValue
   });
   return `${origin}/console/updates?${params.toString()}`;
 }
