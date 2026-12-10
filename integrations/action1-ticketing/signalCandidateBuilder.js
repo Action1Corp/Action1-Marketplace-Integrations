@@ -1,11 +1,10 @@
 const { SIGNAL_TYPE_VALUES } = require('./signals');
 const { buildCandidateIdentity } = require('./candidateIdentity');
-const { normalizeSignalRulesConfig, validateSignalRulesConfigForCandidates } = require('./signalRulesConfig');
+const { normalizeSignalRulesConfig } = require('./signalRulesConfig');
 const { qualifyEndpointSignals } = require('./signalQualification');
 
 function buildSignalCandidates(input) {
   const normalizedConfig = normalizeSignalRulesConfig(input?.config || {});
-  const configErrors = validateSignalRulesConfigForCandidates(normalizedConfig);
   const mappingIndex = buildOrgMappingIndex(normalizedConfig.orgClientMappings);
   const evaluations = Array.isArray(input?.evaluations) ? input.evaluations : [];
 
@@ -18,17 +17,6 @@ function buildSignalCandidates(input) {
     const endpointId = String(endpoint?.id || endpoint?.endpoint_id || '').trim();
     if (!action1OrgId || !endpointId) {
       skipped.push({ action1OrgId, endpointId, signalType: null, reason: 'invalid_input' });
-      continue;
-    }
-
-    if (configErrors.length > 0) {
-      pushSkippedForSignals(skipped, {
-        action1OrgId,
-        endpointId,
-        signalTypeValues: SIGNAL_TYPE_VALUES,
-        reason: 'config_incomplete',
-        detail: configErrors.map((row) => row.code).join(',')
-      });
       continue;
     }
 
@@ -69,12 +57,8 @@ function buildSignalCandidates(input) {
         action1OrgId,
         action1OrgName: asTrimmedString(evaluation?.action1OrgName),
         orgLinkId: mapping.orgLinkId,
-        haloClientId: mapping.haloClientId,
-        ticketTypeId: normalizedConfig.ticketDestination.ticketTypeId
+        destinationId: mapping.destinationId
       };
-      if (normalizedConfig.ticketDestination.teamId) routing.teamId = normalizedConfig.ticketDestination.teamId;
-      if (normalizedConfig.ticketDestination.newStatusId) routing.newStatusId = normalizedConfig.ticketDestination.newStatusId;
-      if (normalizedConfig.ticketDestination.category1Id) routing.category1Id = normalizedConfig.ticketDestination.category1Id;
 
       candidates.push({
         ticketModel: 'endpoint',
@@ -110,17 +94,17 @@ function buildOrgMappingIndex(rows) {
 
   for (const row of Array.isArray(rows) ? rows : []) {
     const orgId = String(row?.action1OrgId || '').trim();
-    const clientId = String(row?.haloClientId || '').trim();
+    const destinationId = String(row?.destinationId || row?.haloClientId || '').trim();
     const mappingId = String(row?.mappingId || '').trim();
-    if (!orgId || !clientId || !mappingId) {
+    if (!orgId || !destinationId || !mappingId) {
       if (orgId) invalidOrConflictingOrgs.add(orgId);
       continue;
     }
 
     if (!orgRows.has(orgId)) orgRows.set(orgId, []);
-    orgRows.get(orgId).push({ orgId, clientId, mappingId });
-    if (!clientRows.has(clientId)) clientRows.set(clientId, []);
-    clientRows.get(clientId).push({ orgId, clientId, mappingId });
+    orgRows.get(orgId).push({ orgId, destinationId, mappingId });
+    if (!clientRows.has(destinationId)) clientRows.set(destinationId, []);
+    clientRows.get(destinationId).push({ orgId, destinationId, mappingId });
   }
 
   for (const [orgId, orgList] of orgRows.entries()) {
@@ -135,7 +119,7 @@ function buildOrgMappingIndex(rows) {
   for (const [orgId, orgList] of orgRows.entries()) {
     if (invalidOrConflictingOrgs.has(orgId)) continue;
     const row = orgList[0];
-    orgResolved.set(orgId, { orgLinkId: row.mappingId, haloClientId: row.clientId });
+    orgResolved.set(orgId, { orgLinkId: row.mappingId, destinationId: row.destinationId });
   }
 
   return { orgResolved, invalidOrConflictingOrgs };
@@ -145,8 +129,8 @@ function resolveOrgMapping(index, action1OrgId) {
   if (!action1OrgId) return { ok: false, reason: 'unmapped_org' };
   if (index.invalidOrConflictingOrgs.has(action1OrgId)) return { ok: false, reason: 'invalid_or_conflicting_mapping' };
   const resolved = index.orgResolved.get(action1OrgId);
-  if (!resolved || !resolved.orgLinkId || !resolved.haloClientId) return { ok: false, reason: 'unmapped_org' };
-  return { ok: true, orgLinkId: resolved.orgLinkId, haloClientId: resolved.haloClientId };
+  if (!resolved || !resolved.orgLinkId || !resolved.destinationId) return { ok: false, reason: 'unmapped_org' };
+  return { ok: true, orgLinkId: resolved.orgLinkId, destinationId: resolved.destinationId };
 }
 
 function pushSkippedForSignals(skipped, input) {

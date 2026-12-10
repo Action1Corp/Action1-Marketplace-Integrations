@@ -100,34 +100,14 @@ function normalizeSignalRulesConfig(config) {
   };
 }
 
-function validateSignalRulesConfigForCandidates(normalizedConfig) {
-  const cfg = normalizedConfig && typeof normalizedConfig === 'object' ? normalizedConfig : normalizeSignalRulesConfig({});
-  const errors = [];
-  if (!cfg.ticketDestination?.ticketTypeId) {
-    errors.push({ code: 'missing_ticket_type', message: 'Ticket Type is required for candidate routing context' });
-  }
-  if (!Array.isArray(cfg.ticketDestination?.closedStatusIds) || cfg.ticketDestination.closedStatusIds.length === 0) {
-    errors.push({ code: 'missing_closed_statuses', message: 'Complete / Closed statuses are required for lifecycle context' });
-  }
-  const behavior = String(cfg.lifecycle?.existingOpenTicketBehavior || '');
-  if (
-    behavior !== EXISTING_OPEN_TICKET_BEHAVIOR.UPDATE_EXISTING_OPEN &&
-    behavior !== EXISTING_OPEN_TICKET_BEHAVIOR.SKIP_EXISTING_OPEN
-  ) {
-    errors.push({ code: 'missing_existing_open_behavior', message: 'Existing Open Ticket Behavior is required for lifecycle context' });
-  }
-  return errors;
-}
-
 function normalizeOrgClientMappings(rows) {
   if (!Array.isArray(rows)) return [];
   return rows.map((row) => ({
     mappingId: asTrimmedString(row?.mappingId),
     action1OrgId: asTrimmedString(row?.action1OrgId),
     action1OrgName: asTrimmedString(row?.action1OrgName),
-    haloClientId: asTrimmedString(row?.haloClientId),
-    haloClientName: asTrimmedString(row?.haloClientName),
-    allowHaloClientToCreateAction1Org: Boolean(row?.allowHaloClientToCreateAction1Org)
+    destinationId: asTrimmedString(row?.destinationId || row?.haloClientId),
+    destinationName: asTrimmedString(row?.destinationName || row?.haloClientName)
   }));
 }
 
@@ -177,6 +157,5 @@ module.exports = {
   REMEDIATION_STATUS_ALIASES,
   UPDATE_SEVERITY_ALIASES,
   VULNERABILITY_SEVERITY_ALIASES,
-  normalizeSignalRulesConfig,
-  validateSignalRulesConfigForCandidates
+  normalizeSignalRulesConfig
 };

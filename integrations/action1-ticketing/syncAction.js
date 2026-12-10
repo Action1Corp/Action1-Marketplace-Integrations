@@ -364,7 +364,7 @@ async function collectMarketplaceDatasets(input) {
     action1Organizations.push({ id: action1OrgId, name: mapping.action1OrgName || action1OrgId });
     const orgLogger = runLogger.child({
       action1OrgId,
-      haloClientId: String(mapping.haloClientId || '')
+      destinationId: String(mapping.destinationId || '')
     });
 
     try {

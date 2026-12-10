@@ -2186,7 +2186,7 @@ async function runClosedLinkedTicketCreatesReplacementAndLaterRunsUseItTest() {
 }
 
 async function runLifecycleFailureHoldsAutomationCheckpointTest() {
-  const checkpointTime = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const checkpointTime = new Date(Date.now() - 60 * 60 * 1000).toISOString().replace('T', '_').replace(/:/g, '-').replace(/\.\d{3}Z$/, '');
   const context = createSyncContext({
     mappings: [{ id: 1, action1OrgId: 'org-1', action1OrgName: 'Org One', haloClientId: 'client-1', haloClientName: 'Client One' }],
     settings: {
@@ -2224,7 +2224,7 @@ async function runLifecycleFailureHoldsAutomationCheckpointTest() {
 }
 
 async function runFailedAutomationUpdateHoldsCheckpointTest() {
-  const checkpointTime = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const checkpointTime = new Date(Date.now() - 60 * 60 * 1000).toISOString().replace('T', '_').replace(/:/g, '-').replace(/\.\d{3}Z$/, '');
   const context = createSyncContext({
     mappings: [{ id: 1, action1OrgId: 'org-1', action1OrgName: 'Org One', haloClientId: 'client-1', haloClientName: 'Client One' }],
     settings: {
