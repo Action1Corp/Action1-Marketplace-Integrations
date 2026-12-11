@@ -50,6 +50,20 @@ export function applySubtypeSelection(settings, subtypeId, associations) {
   return next;
 }
 
+export function applyRoutingFieldChange(settings, field, value, associations = []) {
+  if (field === 'ServiceBoardId') return { nextSettings: applyBoardSelection(settings, value), refreshDiscovery: true };
+  if (field === 'TicketTypeId') return { nextSettings: applyTypeSelection(settings, value, associations), refreshDiscovery: false };
+  if (field === 'TicketSubtypeId') return { nextSettings: applySubtypeSelection(settings, value, associations), refreshDiscovery: false };
+  return { nextSettings: { ...settings, [`${PREFIX}${field}`]: value }, refreshDiscovery: false };
+}
+
+export function commitRoutingFieldChange({ settings, field, value, associations, setSettings, onRefresh }) {
+  const change = applyRoutingFieldChange(settings, field, value, associations);
+  setSettings(change.nextSettings);
+  if (change.refreshDiscovery) onRefresh?.(change.nextSettings, { silent: true });
+  return change;
+}
+
 export default function ConnectWiseRoutingFields({ settings = {}, setSettings, discoveryState = {}, onRefresh }) {
   const [statusesOpen, setStatusesOpen] = useState(false);
   const statusesRef = useRef(null);
@@ -67,20 +81,8 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
   const selectedSubtype = valueOf(settings, 'TicketSubtypeId');
   const associations = data['type-subtype-item-associations'] || [];
 
-  const setValue = (field, value) => {
-    const next = { ...settings, [`${PREFIX}${field}`]: value };
-    setSettings(next);
-    onRefresh?.(next, { silent: true });
-  };
-  const handleBoard = (boardId) => {
-    const next = applyBoardSelection(settings, boardId);
-    setSettings(next);
-    onRefresh?.(next, { silent: true });
-  };
-  const handleType = (typeId) => {
-    const next = applyTypeSelection(settings, typeId, associations);
-    setSettings(next);
-    onRefresh?.(next, { silent: true });
+  const handleFieldChange = (field, value) => {
+    commitRoutingFieldChange({ settings, field, value, associations, setSettings, onRefresh });
   };
   const optionsFor = (field, kind) => {
     let options = Array.isArray(data[kind]) ? data[kind] : [];
@@ -113,30 +115,22 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
     {fields.map(([field, label, kind, required]) => {
       const parentRequired = (kind.startsWith('board-') && kind !== 'service-boards') || kind === 'type-subtype-item-associations';
       const dependencyMissing = (parentRequired && !selectedBoard) || (['board-subtypes', 'board-items'].includes(kind) && !selectedType);
-      const disabled = discoveryState.loading || Boolean(discoveryState.error) || dependencyMissing || (discoveryState.loaded && !optionsFor(field, kind).length && !required);
       const options = optionsFor(field, kind);
+      const hasAvailableOptions = options.some((option) => option.metadata?.inactive !== true);
+      const emptyResults = discoveryState.loaded && !discoveryState.loading && !discoveryState.error && !dependencyMissing && !hasAvailableOptions;
+      const disabled = discoveryState.loading || Boolean(discoveryState.error) || dependencyMissing || emptyResults;
       const current = valueOf(settings, field);
       const stale = current && !options.some((option) => String(option.id) === current);
-      const onChange = field === 'ServiceBoardId' ? handleBoard
-        : field === 'TicketTypeId' ? handleType
-          : field === 'TicketSubtypeId' ? (value) => {
-            const next = applySubtypeSelection(settings, value, associations);
-            setSettings(next);
-            onRefresh?.(next, { silent: true });
-          }
-            : (value) => setValue(field, value);
-      const emptyOptional = !required && discoveryState.loaded && !discoveryState.error && !dependencyMissing && !options.length;
-      return <div key={field} className="action1-ticketing-routing-row" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 420px) minmax(0, 1fr)', alignItems: 'center', gap: 16 }}>
+      return <div key={field} className="action1-ticketing-routing-row" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 400px) minmax(0, 1fr)', alignItems: 'center', gap: 16 }}>
         <label htmlFor={`cw-${field}`}>{label}{required ? ' *' : ''}</label>
-        <select id={`cw-${field}`} aria-label={label} required={required} disabled={disabled} value={current} onChange={(event) => onChange(event.target.value)} style={{ ...controlStyle, background: disabled ? '#f5f5f5' : '#fff', color: disabled ? '#888' : '#1f1f1f' }}>
-          <option value="">{required ? `Select ${label.toLowerCase()}` : discoveryState.error ? 'Unavailable' : emptyOptional ? 'No options returned' : 'Optional'}</option>
-          {stale ? <option value={current} disabled>{current} (unavailable — choose another)</option> : null}
+        <select id={`cw-${field}`} aria-label={label} required={required} disabled={disabled} value={current} onChange={(event) => handleFieldChange(field, event.target.value)} style={{ ...controlStyle, background: disabled ? '#f5f5f5' : '#fff', color: disabled ? '#888' : '#1f1f1f' }}>
+          <option value="">{emptyResults ? 'No options returned' : required ? `Select ${label.toLowerCase()}` : discoveryState.error ? 'Unavailable' : 'Optional'}</option>
+          {stale && !emptyResults ? <option value={current} disabled>{current} (unavailable — choose another)</option> : null}
           {options.map((option) => <option key={option.id} value={option.id} disabled={option.metadata?.inactive === true}>{option.label}</option>)}
         </select>
-        {emptyOptional && <small style={{ color: '#595959' }}>No options returned</small>}
       </div>;
     })}
-    <div className="action1-ticketing-routing-row" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 420px) minmax(0, 1fr)', alignItems: 'start', gap: 16 }}>
+    <div className="action1-ticketing-routing-row" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 400px) minmax(0, 1fr)', alignItems: 'start', gap: 16 }}>
       <label htmlFor="cw-closed-status-trigger">Additional closed statuses</label>
       <div ref={statusesRef} style={{ position: 'relative' }}>
         <button id="cw-closed-status-trigger" type="button" aria-label="Additional closed statuses" aria-haspopup="listbox" aria-expanded={statusesOpen} disabled={!selectedBoard || discoveryState.loading} onClick={() => setStatusesOpen((open) => !open)} style={{ ...controlStyle, textAlign: 'left', cursor: 'pointer', background: selectedBoard && !discoveryState.loading ? '#fff' : '#f5f5f5' }}>
@@ -148,8 +142,8 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
       </div>
     </div>
     <div className="action1-ticketing-routing-behaviors" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, marginTop: 8 }}>
-    <fieldset style={{ border: '1px solid #dcdcdc', borderRadius: 8, padding: 16, margin: 0, minWidth: 0 }}>
-      <legend style={{ fontWeight: 700, padding: '0 4px' }}>Ticket content update mode</legend>
+    <section role="group" aria-labelledby="connectwise-content-mode-heading" style={{ background: '#fbfbfc', border: '1px solid #dcdcdc', borderRadius: 8, padding: 16, minWidth: 0 }}>
+      <h3 id="connectwise-content-mode-heading" style={{ margin: '0 0 10px', fontSize: 14 }}>Ticket content update mode</h3>
       {[
         ['replace-original-description', 'Replace Original Description'],
         ['append-new-note', 'Append New Note']
@@ -164,12 +158,12 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
         {label}
       </label>)}
       <small style={{ display: 'block', marginTop: 8, color: '#595959' }}>{valueOf(settings, 'TicketContentUpdateMode') === 'append-new-note' ? 'Adds an internal note visible to ConnectWise technicians. Customer Portal visibility is not verified.' : 'The ticket description is updated with the latest signal details.'}</small>
-    </fieldset>
-    <fieldset style={{ border: '1px solid #dcdcdc', borderRadius: 8, padding: 16, margin: 0, minWidth: 0 }}>
-      <legend style={{ fontWeight: 700, padding: '0 4px' }}>Existing open ticket behavior</legend>
+    </section>
+    <section role="group" aria-labelledby="connectwise-open-ticket-heading" style={{ background: '#fbfbfc', border: '1px solid #dcdcdc', borderRadius: 8, padding: 16, minWidth: 0 }}>
+      <h3 id="connectwise-open-ticket-heading" style={{ margin: '0 0 10px', fontSize: 14 }}>Existing open ticket behavior</h3>
       {['update_existing_open', 'skip_existing_open'].map((value) => <label key={value} style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}><input type="radio" name="cfg-open-behavior" value={value} checked={(settings.TicketingExistingOpenTicketBehavior || 'update_existing_open') === value} onChange={() => updateSetting('TicketingExistingOpenTicketBehavior', value)} />{value === 'update_existing_open' ? 'Update existing open tickets' : 'Skip updating existing open tickets'}</label>)}
       <small style={{ display: 'block', marginTop: 8, color: '#595959' }}>{(settings.TicketingExistingOpenTicketBehavior || 'update_existing_open') === 'update_existing_open' ? 'Keep linked open tickets current when the Action1 signal details change.' : 'Create tickets initially, but do not modify linked open tickets after creation.'}</small>
-    </fieldset>
+    </section>
     </div>
     {discoveryState.error ? <p role="alert">{discoveryState.error}</p> : null}
     {discoveryState.loading ? <p role="status">Loading ConnectWise options…</p> : null}
