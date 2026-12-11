@@ -43,7 +43,12 @@ function createHookHarness(component) {
     },
     useEffect(effect, dependencies) {
       const slot = effectCursor++;
-      if (!effects[slot]) effects[slot] = { effect, dependencies, started: false, cleanup: null };
+      const previous = effects[slot];
+      const changed = !previous || !dependencies || !previous.dependencies || dependencies.length !== previous.dependencies.length || dependencies.some((value, index) => value !== previous.dependencies[index]);
+      if (changed) {
+        if (previous?.cleanup) invoke(previous.cleanup);
+        effects[slot] = { effect, dependencies, started: false, cleanup: null };
+      }
     }
   };
 
@@ -184,6 +189,92 @@ const uiServer = await createServer({
   appType: 'custom'
 });
 const uiModule = await uiServer.ssrLoadModule('/integrations/action1-ticketing/ui/index.jsx');
+const ConnectWiseDestinationMappingFields = (await uiServer.ssrLoadModule('/integrations/action1-ticketing/ui/providers/ConnectWiseDestinationMappingFields.jsx')).default;
+
+async function testConnectWiseDestinationComboboxInteraction() {
+  const originalDocument = globalThis.document;
+  const documentListeners = new Map();
+  globalThis.document = {
+    addEventListener(name, handler) { documentListeners.set(name, handler); },
+    removeEventListener(name) { documentListeners.delete(name); }
+  };
+  const changes = [];
+  const searches = [];
+  const options = [
+    { id: 'eligible-1', name: 'Northwind One', label: 'Northwind One', metadata: { eligible: true, eligibilityKnown: true } },
+    { id: 'eligible-2', name: 'Southwind Two', label: 'Southwind Two', metadata: { eligible: true, eligibilityKnown: true } },
+    { id: 'ineligible', name: 'Northwind Blocked', label: 'Northwind Blocked', metadata: { eligible: false, eligibilityKnown: true } }
+  ];
+  const component = () => {
+    const [openKey, setOpenKey] = React.useState(null);
+    const [selectedOption, setSelectedOption] = React.useState(null);
+    const shared = {
+      options, selectedOption, destinationLoading: false, searchQuery: '', hasMore: false,
+      searchSupported: true, openKey, setOpenKey,
+      onSearch: (query) => searches.push(query), onChange: (id, name) => { changes.push([id, name]); setSelectedOption({ id, name }); }
+    };
+    return React.createElement('div', null,
+      ConnectWiseDestinationMappingFields({
+      row: { action1OrgId: 'org-1', action1OrgName: 'Acme', destinationId: selectedOption?.id || '' }, rowIndex: 0, options,
+      ...shared
+      }),
+      ConnectWiseDestinationMappingFields({ row: { action1OrgId: 'org-2', action1OrgName: 'Beta' }, rowIndex: 1, ...shared })
+    );
+  };
+  const renderer = createHookHarness(component);
+  const render = () => {
+    const tree = renderer.render();
+    return { tree, elements: flatten(tree), html: renderToStaticMarkup(tree) };
+  };
+  try {
+    let view = render();
+    await renderer.startEffects();
+    let trigger = view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Acme'));
+    assert(trigger && trigger.props['aria-expanded'] === false, 'company selector starts as one closed combobox');
+    await trigger.props.onClick();
+    view = render();
+    await renderer.startEffects();
+    const secondTrigger = view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Beta'));
+    await secondTrigger.props.onClick();
+    view = render();
+    await renderer.startEffects();
+    assert.equal(view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Acme')).props['aria-expanded'], false, 'opening a second row closes the first combobox');
+    assert.equal(view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Beta')).props['aria-expanded'], true);
+    const search = view.elements.find((element) => element.type === 'input' && element.props.role === 'searchbox');
+    assert(search, 'opening the trigger reveals an inline searchbox');
+    const dropdown = view.elements.find((element) => element.props['data-combobox-popup']);
+    assert.equal(dropdown.props.style.position, 'absolute');
+    assert.equal(dropdown.props.style.top, 'calc(100% + 4px)');
+    assert.equal(dropdown.props.style.left, 0);
+    assert.equal(dropdown.props.style.right, 0, 'dropdown spans the trigger width');
+    await search.props.onChange({ target: { value: 'nOrThWiNd' } });
+    view = render();
+    await renderer.startEffects();
+    assert.deepEqual(searches, [], 'search uses loaded options without a discovery request');
+    assert.equal(view.elements.find((element) => element.props['data-mapping-combobox'])?.props['data-mapping-combobox'], true, 'the parent outside-click handler can identify the combobox boundary');
+    assert.deepEqual(view.elements.filter((element) => element.props.role === 'option').map((element) => textOf(element).trim()), ['Northwind One'], 'eligible options filter case-insensitively and blocked companies are not selectable');
+    const outside = documentListeners.get('mousedown');
+    outside?.({ target: {} });
+    view = render();
+    await renderer.startEffects();
+    assert.equal(view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Beta')).props['aria-expanded'], false, 'outside click closes the combobox without changing selection');
+    assert.deepEqual(changes, []);
+
+    trigger = view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Beta'));
+    await trigger.props.onClick();
+    view = render();
+    await renderer.startEffects();
+    const firstOption = view.elements.find((element) => element.props.role === 'option' && textOf(element).trim() === 'Northwind One');
+    await firstOption.props.onClick();
+    assert.deepEqual(changes, [['eligible-1', 'Northwind One']], 'selecting an eligible company updates the draft mapping value');
+    view = render();
+    assert.match(view.html, /Northwind One/);
+    assert.equal(view.elements.find((element) => element.type === 'button' && element.props.role === 'combobox' && element.props['aria-label'].includes('Beta')).props['aria-expanded'], false);
+  } finally {
+    renderer.unmount();
+    if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument;
+  }
+}
 
 function syntheticProvider(providerId, discover) {
   return {
@@ -252,6 +343,7 @@ async function makeHarness(fixture = {}) {
       const payload = options.body ? JSON.parse(options.body) : {};
       calls.push({ actionId, payload });
       if (actionId === 'discover-action1-mapping-options') return makeResponse({ ok: true, action1Organizations: state.action1Organizations });
+      if (fixture.failAction === actionId) return makeResponse({ ok: false, message: 'Synthetic save failure.' }, false);
       const handler = actionHandlers[actionId];
       if (!handler) throw new Error(`Unexpected mapping UI request: ${actionId}`);
       const result = await handler(context, payload);
@@ -298,7 +390,10 @@ async function makeHarness(fixture = {}) {
     return match;
   }
   function button(label) {
-    return find((element) => element.type === 'button' && textOf(element).trim() === label, `Expected visible ${label} button`);
+    return find((element) => element.type === 'button' && (textOf(element).trim() === label || element.props['aria-label'] === label), `Expected visible ${label} button`);
+  }
+  function filterTab(label) {
+    return find((element) => element.type === 'button' && element.props.role === 'tab' && textOf(element).trim().startsWith(label), `Expected ${label} filter tab`);
   }
   function select(label) {
     return find((element) => element.type === 'select' && (
@@ -326,7 +421,7 @@ async function makeHarness(fixture = {}) {
     delete globalThis.__mappingDestinationFieldProps;
   }
 
-  return { calls, context, tables, state, testFieldProps, mount, remount, view, button, select, click, change, settle, close, discardOutstandingForTest() { outstanding.length = 0; } };
+  return { calls, context, tables, state, testFieldProps, mount, remount, view, button, select, filterTab, click, change, settle, close, discardOutstandingForTest() { outstanding.length = 0; } };
 }
 
 async function seedMapping(harness, providerId = 'provider-a', overrides = {}) {
@@ -349,7 +444,7 @@ async function testMappingUsesOnlyTheActiveProviderAndRestoresAcrossActivation()
     const mappingB = await seedMapping(harness, 'provider-b', { action1OrgId: 'org-b', action1OrgName: 'Beta', destinationId: 'dest-b', destinationName: 'Beta Destination' });
     const initial = await harness.mount();
     assert.match(initial.html, /Organization Mapping/);
-    assert.match(initial.html, /Active ticketing system: Provider A/);
+    assert.match(initial.html, /Active ticketing system:[\s\S]*Provider A/);
     assert.doesNotMatch(initial.html, /Ticketing System/);
     assert.equal(initial.elements.some((element) => element.type === 'select' && /Provider A|Provider B/.test(textOf(element.props.children))), false, 'Mapping renders no provider selector');
     assert.match(initial.html, /provider-a destination row 1/);
@@ -369,7 +464,7 @@ async function testMappingUsesOnlyTheActiveProviderAndRestoresAcrossActivation()
     assert.equal((await createDbMappingStore(harness.context, 'provider-b').getById(mappingB.mapping.id)).destinationName, 'Beta Destination', 'stale page cannot change the new provider mapping');
 
     const switched = await harness.remount();
-    assert.match(switched.html, /Active ticketing system: Provider B/);
+    assert.match(switched.html, /Active ticketing system:[\s\S]*Provider B/);
     assert.match(switched.html, /provider-b destination row 1/);
     assert.match(switched.html, /Beta Destination/);
     assert.doesNotMatch(switched.html, /provider-a destination row 1/);
@@ -378,7 +473,7 @@ async function testMappingUsesOnlyTheActiveProviderAndRestoresAcrossActivation()
 
     harness.state.activeProviderId = 'provider-a';
     const returned = await harness.remount();
-    assert.match(returned.html, /Active ticketing system: Provider A/);
+    assert.match(returned.html, /Active ticketing system:[\s\S]*Provider A/);
     assert.match(returned.html, /provider-a destination row 1/);
     assert.doesNotMatch(returned.html, /Beta Destination/);
     assert.equal((await createDbMappingStore(harness.context, 'provider-a').getById(mappingA.mapping.id)).destinationName, 'Acme Destination');
@@ -396,12 +491,20 @@ async function testM1OrganizationRowsPaginationAndDraftProjection() {
   const organizations = Array.from({ length: 501 }, (_, index) => ({ id: `org-${index + 1}`, name: `Organization ${index + 1}` }));
   const harness = await makeHarness({ action1Organizations: organizations });
   try {
-    const seeded = await seedMapping(harness);
+    const seeded = await seedMapping(harness, 'provider-a', { action1OrgName: 'Organization 1' });
     const initial = await harness.mount();
+    assert.equal(harness.filterTab('Mapped').props['aria-selected'], true, 'Mapped is the default filter');
+    assert.equal(textOf(harness.filterTab('Mapped')).trim(), 'Mapped 1');
+    assert.equal(textOf(harness.filterTab('Unmapped')).trim(), 'Unmapped 500');
+    assert.equal(textOf(harness.filterTab('All')).trim(), 'All 501');
+    assert.equal(harness.button('Save Changes').props.disabled, true, 'Save Changes is disabled before edits');
+    await harness.filterTab('All').props.onClick();
+    await harness.settle();
+    const allRows = harness.view();
     assert.match(initial.html, /Search organizations/);
-    assert.match(initial.html, /Showing 1–25 of 501/);
-    assert.equal(initial.elements.filter((element) => element.type === 'tr').length, 26, 'renders only 25 body rows plus one header row');
-    assert(initial.elements.some((element) => element.type === 'button' && textOf(element).trim() === 'Auto Match' && !element.props.disabled), 'Auto Match is available after M3');
+    assert.match(allRows.html, /Showing 1–10 of 501/);
+    assert.equal(allRows.elements.filter((element) => element.type === 'tr').length, 11, 'renders only 10 body rows plus one header row');
+    assert(allRows.elements.some((element) => element.type === 'button' && textOf(element).includes('Auto Match') && !element.props.disabled), 'Auto Match is available after M3');
 
     const destinationSearch = initial.elements.find((element) => element.type === 'input' && element.props.type === 'search');
     await harness.change(destinationSearch, '  acme   destination ');
@@ -411,12 +514,12 @@ async function testM1OrganizationRowsPaginationAndDraftProjection() {
     await harness.change(clearDestinationSearch, '');
 
     await harness.click('Next');
-    assert.match(harness.view().html, /Showing 26–50 of 501/);
+    assert.match(harness.view().html, /Showing 11–20 of 501/);
     await harness.click('Next');
-    assert.match(harness.view().html, /Showing 51–75 of 501/);
+    assert.match(harness.view().html, /Showing 21–30 of 501/);
     const lastPage = await (async () => {
       let rendered;
-      for (let index = 3; index < 21; index += 1) rendered = await harness.click('Next');
+      for (let index = 3; index < 51; index += 1) rendered = await harness.click('Next');
       return rendered || harness.view();
     })();
     assert.match(lastPage.html, /Showing 501–501 of 501/);
@@ -429,17 +532,21 @@ async function testM1OrganizationRowsPaginationAndDraftProjection() {
     assert.match(searched.html, /Showing 1–1 of 1/);
     assert.match(searched.html, /Organization 501/);
 
-    const filter = searched.elements.find((element) => element.type === 'select' && element.props['aria-label'] === 'Mapping filter');
-    assert(filter, 'All/Mapped/Unmapped filter is visible');
-    await harness.change(filter, 'Unmapped');
+    await harness.filterTab('Unmapped').props.onClick();
+    await harness.settle();
     assert.match(harness.view().html, /Organization 501/);
     assert.doesNotMatch(harness.view().html, /Acme Destination/);
 
     const destinationProps = harness.testFieldProps.find((props) => props.row.action1OrgId === 'org-501');
     assert(destinationProps, 'an unmapped organization row has a direct destination selector');
     destinationProps.onChange('dest-new', 'Organization 501 Destination');
+    const reactiveCounts = harness.view();
+    assert.equal(textOf(harness.filterTab('Mapped')).trim(), 'Mapped 2', 'mapped count reacts to an unsaved assignment');
+    assert.equal(textOf(harness.filterTab('Unmapped')).trim(), 'Unmapped 499', 'unmapped count reacts to an unsaved assignment');
+    assert.equal(harness.button('Save Changes').props.disabled, false, 'Save Changes enables when a draft differs');
     assert.doesNotMatch(harness.view().html, /Organization 501/, 'a completed draft moves from Unmapped to Mapped without losing its state');
-    await harness.change(harness.select('Mapping filter'), 'Mapped');
+    await harness.filterTab('Mapped').props.onClick();
+    await harness.settle();
     assert(harness.view().html.includes('New Destination'), 'direct unmapped selection uses its discovered label in the draft projection');
     assert.equal(harness.calls.filter((call) => call.actionId === 'save-ticketing-org-destination-mapping').length, 0, 'draft selection does not auto-save');
 
@@ -456,16 +563,19 @@ async function testM1OrganizationRowsPaginationAndDraftProjection() {
     const updatedSearch = harness.view().elements.find((element) => element.type === 'input' && element.props.type === 'search');
     await harness.change(updatedSearch, 'Organization 2');
     assert.match(harness.view().html, /Incomplete mapping/, 'a partially completed organization row remains visible with its validation state');
+    const incompleteRow = harness.view().elements.find((element) => element.type === 'tr' && element.props['data-mapping-row'] === 'blank-draft');
+    assert.equal(incompleteRow.props.children[0].props.style.verticalAlign, 'top', 'incomplete draft organization cell aligns from the top');
+    assert.equal(incompleteRow.props.children[1].props.style.verticalAlign, 'top', 'incomplete draft destination cell aligns from the same top edge');
     const organizationTwoDestination = harness.testFieldProps.filter((props) => props.row.action1OrgId === 'org-2').at(-1);
     organizationTwoDestination.onChange('dest-6', 'Sixth Destination');
     const resetSearch = harness.view().elements.find((element) => element.type === 'input' && element.props.type === 'search');
     await harness.change(resetSearch, '');
 
-    const firstSavedRowRemove = harness.view().elements.find((element) => element.type === 'button' && element.props['data-map-remove'] !== undefined);
+    const firstSavedRowRemove = harness.view().elements.find((element) => element.type === 'button' && element.props['data-map-remove'] === 1);
     await firstSavedRowRemove.props.onClick();
     await harness.settle();
-    const unmappedFilter = harness.view().elements.find((element) => element.type === 'select' && element.props['aria-label'] === 'Mapping filter');
-    await harness.change(unmappedFilter, 'Unmapped');
+    await harness.filterTab('Unmapped').props.onClick();
+    await harness.settle();
     const searchForRemovedOrganization = harness.view().elements.find((element) => element.type === 'input' && element.props.type === 'search');
     await harness.change(searchForRemovedOrganization, 'Organization 1');
     assert.match(harness.view().html, /Organization 1/);
@@ -477,6 +587,8 @@ async function testM1OrganizationRowsPaginationAndDraftProjection() {
     assert.equal((await createDbMappingStore(harness.context, 'provider-a').getByAction1OrgId('org-501')).destinationId, 'dest-new', 'Save persists a directly selected unmapped organization using ordinary mapping storage');
     assert.equal((await createDbMappingStore(harness.context, 'provider-a').getByAction1OrgId('org-2')).destinationId, 'dest-6', 'Save includes an addition created through the blank row even after search/navigation');
     assert.equal(await createDbMappingStore(harness.context, 'provider-a').getById(seeded.mapping.id), null, 'Save includes the off-page saved mapping deletion');
+    assert.match(harness.view().html, /Mappings saved\./, 'success appears only after persistence and authoritative reload');
+    assert.equal(harness.button('Save Changes').props.disabled, true, 'successful persistence clears dirty state');
   } finally { await harness.close(); }
 }
 
@@ -499,6 +611,9 @@ async function testM2SearchableAction1SelectorAndDestinationPagination() {
   });
   try {
     const initial = await harness.mount();
+    await harness.filterTab('All').props.onClick();
+    await harness.settle();
+    harness.view();
     assert.equal(harness.calls.find((call) => call.actionId === 'discover-ticketing-mapping-options').payload.pageSize, 50, 'the UI requests a bounded initial page of 50');
     assert.equal(harness.testFieldProps.at(-1).options.filter((option) => option.id.startsWith('customer-')).length, 50);
 
@@ -513,7 +628,7 @@ async function testM2SearchableAction1SelectorAndDestinationPagination() {
     await source.props.onKeyDown({ key: 'Enter', preventDefault() {} });
     assert.match(harness.view().html, /Acme Corporation/, 'keyboard selection retains the selected source label in the draft row');
     await harness.click('+ Add Mapping');
-    source = harness.view().elements.filter((element) => element.type === 'input' && element.props.role === 'combobox').at(-1);
+    source = harness.view().elements.find((element) => element.type === 'input' && element.props.role === 'combobox');
     await harness.change(source, 'Acme');
     assert.equal(harness.view().elements.filter((element) => element.props.role === 'option' && textOf(element).trim() === 'Acme Corporation').length, 0, 'an Action1 organization already selected in another draft row is unavailable');
 
@@ -555,6 +670,22 @@ async function testM2SearchableAction1SelectorAndDestinationPagination() {
   } finally { await harness.close(); }
 }
 
+async function testSaveFailureRetainsDraftAndDoesNotClaimSuccess() {
+  const harness = await makeHarness({ failAction: 'save-ticketing-org-destination-mapping', destinationOptions: [{ id: 'dest-1', label: 'Refreshed Acme Destination' }] });
+  try {
+    const { mapping } = await seedMapping(harness);
+    await harness.mount();
+    assert.equal(harness.button('Save Changes').props.disabled, false, 'a refreshed discovered label is recognized as an update');
+    await harness.click('Save Changes');
+    const view = harness.view();
+    assert.match(view.html, /Synthetic save failure/);
+    assert.doesNotMatch(view.html, /Mappings saved\./, 'failed persistence never shows success');
+    assert.match(view.html, /Unsaved changes/, 'failed persistence retains dirty state');
+    assert.equal(harness.button('Save Changes').props.disabled, false, 'failed persistence leaves retry enabled');
+    assert.equal((await createDbMappingStore(harness.context, 'provider-a').getById(mapping.id)).destinationName, 'Acme Destination', 'failed persistence does not change the saved mapping');
+  } finally { await harness.close(); }
+}
+
 function loadedFieldComplete(harness) {
   return harness.testFieldProps.at(-1)?.complete === false || harness.testFieldProps.at(-1)?.hasMore === true;
 }
@@ -569,6 +700,8 @@ async function testM2OutOfOrderDestinationSearchIsIgnored() {
   } });
   try {
     await harness.mount();
+    await harness.filterTab('All').props.onClick();
+    harness.view();
     await harness.view().elements.find((element) => element.type === 'button' && element.props['aria-label'] === 'provider-a destination row 1').props.onClick();
     const props = harness.testFieldProps.find((item) => item.row.action1OrgId === 'org-1');
     const acmeRequest = props.onSearch('Acme');
@@ -598,6 +731,8 @@ async function testM2UnsupportedDirectoryCapabilitiesStayExplicit() {
   } });
   try {
     await harness.mount();
+    await harness.filterTab('All').props.onClick();
+    harness.view();
     const destinationTrigger = harness.view().elements.find((element) => element.type === 'button' && element.props['aria-label'] === 'provider-a destination row 1');
     await destinationTrigger.props.onClick();
     const search = harness.view().elements.find((element) => element.type === 'input' && element.props['aria-label'] === 'provider-a customer search');
@@ -623,13 +758,15 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     await harness.change(unrelatedDraft, 'No organization selected');
     await harness.click('Auto Match');
     let view = harness.view();
-    assert.match(view.html, /Auto Match Organizations/);
+    assert.match(view.html, /Auto match organizations/);
     assert.match(view.html, /3 unmapped Action1 organizations analyzed/);
-    assert.match(view.html, /Exact Matches:[\s\S]*2/);
-    assert.match(view.html, /Unmatched:[\s\S]*1/);
-    assert.match(view.html, /Ambiguous:[\s\S]*0/);
+    assert.match(view.html, /Exact matches[\s\S]*2/);
+    assert.match(view.html, /Unmatched[\s\S]*1/);
+    assert.match(view.html, /Ambiguous[\s\S]*0/);
     assert.match(view.html, /aria-modal="true"/);
-    const exactTab = view.elements.find((element) => element.type === 'button' && textOf(element).includes('Exact Matches'));
+    assert.equal(view.elements.some((element) => element.type === 'button' && element.props['aria-label'] === 'Close Auto Match preview'), false, 'Auto Match has no separate close icon button');
+    assert.equal(view.elements.some((element) => element.type === 'button' && textOf(element).trim() === '×'), false, 'Auto Match does not render a replacement close control');
+    const exactTab = view.elements.find((element) => element.type === 'button' && textOf(element).includes('Exact matches'));
     await exactTab.props.onClick();
     const checks = harness.view().elements.filter((element) => element.type === 'input' && element.props.type === 'checkbox' && element.props['data-auto-match-source']);
     assert.equal(checks.length, 2);
@@ -639,8 +776,15 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     assert.match(view.html, /Apply Matches \(1\)/, 'the action count follows individual deselection');
     await harness.button('Cancel').props.onClick();
     await harness.settle();
-    assert.doesNotMatch(harness.view().html, /Auto Match Organizations/);
+    assert.doesNotMatch(harness.view().html, /Auto match organizations/);
     assert.equal(harness.calls.some((call) => call.actionId === 'save-ticketing-org-destination-mapping'), false, 'Cancel makes no Mapping writes');
+    assert.equal(harness.tables.get('action1_ticketing_org_client_mappings')?.length || 0, 0);
+
+    await harness.click('Auto Match');
+    const dialog = harness.view().elements.find((element) => element.type === 'section' && element.props.role === 'dialog');
+    await dialog.props.onKeyDown({ key: 'Escape', preventDefault() {} });
+    await harness.settle();
+    assert.doesNotMatch(harness.view().html, /Auto match organizations/, 'Escape continues to close the dialog without applying');
     assert.equal(harness.tables.get('action1_ticketing_org_client_mappings')?.length || 0, 0);
 
     await harness.click('Auto Match');
@@ -653,7 +797,7 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     await harness.settle();
     view = harness.view();
     assert.match(view.html, /Applied 1 match/);
-    assert.doesNotMatch(view.html, /Auto Match Organizations/);
+    assert.doesNotMatch(view.html, /Auto match organizations/);
     const saved = await createDbMappingStore(harness.context, 'provider-a').list();
     assert.equal(saved.length, 1);
     assert.equal(saved[0].action1OrgId, 'org-acme');
@@ -709,10 +853,10 @@ async function testLabelOnlyRenameRefreshAndSixthMappingPreserveTracking() {
     await harness.click('Refresh Discovery');
     assert.equal(harness.calls.filter((call) => call.actionId === 'save-ticketing-org-destination-mapping').length, 0, 'Refresh Discovery alone is read-only');
     await harness.click('+ Add Mapping');
-    const sourceSelector = harness.view().elements.find((element) => element.type === 'input' && element.props.role === 'combobox' && element.props['aria-label'] === 'Action1 Organization row 7');
+    const sourceSelector = harness.view().elements.find((element) => element.type === 'input' && element.props.role === 'combobox' && element.props['aria-label'] === 'Action1 Organization row 1');
     await harness.change(sourceSelector, 'Organization 6');
     await harness.view().elements.find((element) => element.props.role === 'option' && textOf(element).trim() === 'Organization 6').props.onClick();
-    await harness.view().elements.find((element) => element.type === 'button' && element.props['aria-label'] === 'provider-a destination row 6').props.onClick();
+    await harness.view().elements.find((element) => element.type === 'button' && element.props['aria-label'] === 'provider-a destination row 1').props.onClick();
     await harness.view().elements.find((element) => element.props.role === 'option' && textOf(element).trim() === 'Destination 6').props.onClick();
     await harness.click('Save Changes');
 
@@ -722,7 +866,7 @@ async function testLabelOnlyRenameRefreshAndSixthMappingPreserveTracking() {
     assert.equal(saved[2].action1OrgName, 'Organization 3');
     assert.equal(saved[2].destinationName, 'Renamed destination');
     const writes = harness.calls.filter((call) => call.actionId === 'save-ticketing-org-destination-mapping');
-    assert.deepEqual(writes.map((call) => call.payload.payload.id ?? null), [trackedRow.id, null], 'Save updates the renamed relationship under its ID and inserts only the sixth');
+    assert.deepEqual(writes.map((call) => call.payload.payload.id ?? null), [null, trackedRow.id], 'Save inserts the top draft and updates the renamed relationship under its ID');
     assert.equal(await correlations.getEndpointCorrelation(String(trackedRow.id), 'endpoint-1', 'OFFLINE').then((row) => row.linkedTicketId), 'ticket-stable');
     assert.equal(await correlations.getGroupedCorrelation(String(trackedRow.id), 'VULNERABILITY', 'CVE-1').then((row) => row.linkedTicketId), 'group-stable');
     assert.equal(await watermarks.getWatermark(String(trackedRow.id), 'AUTOMATION_FAILED').then((row) => row.watermarkValue), 'checkpoint-stable');
@@ -769,6 +913,7 @@ async function testRelationshipChangesUseRemoveCreateWithoutTrackingTransfer() {
         const blankSource = harness.view().elements.find((element) => element.type === 'input' && element.props.role === 'combobox' && /^Action1 Organization row/.test(element.props['aria-label'] || ''));
         await harness.change(blankSource, 'Beta');
         await harness.view().elements.find((element) => element.props.role === 'option' && textOf(element).trim() === 'Beta').props.onClick();
+        harness.view();
         const replacementDestination = harness.testFieldProps.find((props) => props.row.action1OrgId === 'org-2');
         replacementDestination.onChange('dest-new', 'Replacement destination');
       }
@@ -832,7 +977,7 @@ async function testDiscoveryFailureRetainsSavedSelectionAndStaleProviderResponse
       await staleRefresh;
       await harness.settle();
       assert.doesNotMatch(harness.view().html, /Stale A destination/);
-      assert.match(harness.view().html, /Active ticketing system: Provider B/);
+      assert.match(harness.view().html, /Active ticketing system:[\s\S]*Provider B/);
     } finally {
       releaseOldDiscovery?.([]);
       await harness.close();
@@ -961,8 +1106,10 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
 }
 
 try {
+  await testConnectWiseDestinationComboboxInteraction();
   await testM1OrganizationRowsPaginationAndDraftProjection();
   await testM2SearchableAction1SelectorAndDestinationPagination();
+  await testSaveFailureRetainsDraftAndDoesNotClaimSuccess();
   await testM2OutOfOrderDestinationSearchIsIgnored();
   await testM2UnsupportedDirectoryCapabilitiesStayExplicit();
   await testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts();

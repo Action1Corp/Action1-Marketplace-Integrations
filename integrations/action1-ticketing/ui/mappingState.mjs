@@ -59,9 +59,16 @@ export function buildOrganizationMappingRows(action1Organizations, draftRows, op
   }
   const draftsByOrganization = new Map();
   const blankDrafts = [];
+  const addMappingDrafts = [];
+  const addMappingOrganizationIds = new Set();
 
   drafts.forEach((row, draftIndex) => {
     const organizationId = String(row?.action1OrgId || '').trim();
+    if (row?.addMappingDraft) {
+      addMappingDrafts.push({ kind: 'blank-draft', draftIndex, row });
+      if (organizationId) addMappingOrganizationIds.add(organizationId);
+      return;
+    }
     if (!organizationId) {
       blankDrafts.push({ kind: 'blank-draft', draftIndex, row });
       return;
@@ -73,6 +80,7 @@ export function buildOrganizationMappingRows(action1Organizations, draftRows, op
 
   const projected = [];
   for (const organization of organizations) {
+    if (addMappingOrganizationIds.has(organization.value)) continue;
     const organizationDrafts = draftsByOrganization.get(organization.value) || [];
     const completeDrafts = organizationDrafts.filter(({ row }) =>
       String(row?.action1OrgId || '').trim() && String(row?.destinationId ?? row?.haloClientId ?? '').trim());
@@ -103,13 +111,10 @@ export function buildOrganizationMappingRows(action1Organizations, draftRows, op
     }
   }
 
-  if (filter === 'All') {
-    for (const draft of blankDrafts) {
-      // Blank Add Mapping rows remain available in All regardless of the organization search.
-      projected.push({ ...draft, key: `blank-draft-${draft.draftIndex}`, action1OrgId: '', action1OrgName: '', mapped: false });
-    }
-  }
-  return projected;
+  const visibleAddMappingDrafts = [...addMappingDrafts, ...(filter === 'All' ? blankDrafts : [])]
+    .map((draft) => ({ ...draft, key: `blank-draft-${draft.draftIndex}`, action1OrgId: String(draft.row?.action1OrgId || ''), action1OrgName: String(draft.row?.action1OrgName || ''), mapped: Boolean(draft.row?.destinationId) }))
+    .filter((draft) => filter !== 'Unmapped' || !draft.mapped);
+  return [...visibleAddMappingDrafts, ...projected];
 }
 
 export function paginateMappingRows(rows, requestedPage = 0, pageSize = 25) {

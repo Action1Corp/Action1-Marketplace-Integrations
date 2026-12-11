@@ -14,6 +14,8 @@ try {
   }));
   assert.match(html, /This company status does not allow tickets/);
   assert.match(html, /Blocked Company/);
-  assert.match(html, /disabled=""/);
-  console.log('ConnectWise destination eligibility UI tests passed.');
+  assert.match(html, /role="combobox"/);
+  assert.doesNotMatch(html, /<select/);
+  assert.doesNotMatch(html, /role="option"/, 'closed company combobox does not expose a selectable blocked option');
+  console.log('ConnectWise destination combobox eligibility UI tests passed.');
 } finally { await server.close(); }

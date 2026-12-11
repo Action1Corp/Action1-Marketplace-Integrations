@@ -81,19 +81,27 @@ const organizations = Array.from({ length: 501 }, (_, index) => ({ id: `org-${in
 const draftRows = [
   { id: 4, action1OrgId: 'org-4', action1OrgName: 'Organization 4', destinationId: 'dest-4', destinationName: 'Northwind Destination' },
   { id: 9, action1OrgId: 'org-9', action1OrgName: 'Organization 9', destinationId: '', destinationName: '' },
-  { id: null, action1OrgId: '', action1OrgName: '', destinationId: '', destinationName: '' }
+  { id: null, action1OrgId: '', action1OrgName: '', destinationId: '', destinationName: '', addMappingDraft: true }
 ];
 const allRows = buildOrganizationMappingRows(organizations, draftRows, { filter: 'All', search: '' });
 assert.equal(allRows.length, 502, 'All includes every organization and a separate blank draft row');
-assert.equal(allRows[2].kind, 'organization', 'organizations remain the primary table projection');
+assert.equal(allRows[0].kind, 'blank-draft', 'the newly added blank draft appears at the top of the table projection');
+assert.equal(allRows[2].kind, 'organization', 'organizations remain in the primary table projection');
 assert.equal(allRows.find((row) => row.action1OrgId === 'org-501').kind, 'organization', 'unmapped organizations have a projected row without a saved mapping');
-assert.equal(allRows.at(-1).kind, 'blank-draft', 'blank Add Mapping rows remain available after organization rows');
-assert.equal(buildOrganizationMappingRows(organizations, draftRows, { filter: 'Mapped', search: '' }).map((row) => row.action1OrgId).join(','), 'org-4', 'Mapped uses complete effective draft relationships');
+const mappedRows = buildOrganizationMappingRows(organizations, draftRows, { filter: 'Mapped', search: '' });
+assert.equal(mappedRows.map((row) => row.action1OrgId).join(','), ',org-4', 'Mapped keeps a new draft at the top and includes complete effective mappings');
+assert.equal(mappedRows[0].kind, 'blank-draft', 'Add Mapping draft stays in the same top row after organization selection');
+assert.equal(mappedRows.filter((row) => row.action1OrgId === 'org-9').length, 0, 'unmapped regular organizations do not appear in the Mapped filter');
+const selectedAddDraft = [{ ...draftRows[2], action1OrgId: 'org-10', action1OrgName: 'Organization 10' }, ...draftRows.slice(0, 2)];
+const selectedAddRows = buildOrganizationMappingRows(organizations, selectedAddDraft, { filter: 'All', search: '' });
+assert.equal(selectedAddRows[0].action1OrgId, 'org-10', 'the selected organization remains in its original Add Mapping row at the top');
+assert.equal(selectedAddRows.filter((row) => row.action1OrgId === 'org-10').length, 1, 'the selected Add Mapping organization is shown exactly once');
 assert(buildOrganizationMappingRows(organizations, draftRows, { filter: 'Unmapped', search: '' }).some((row) => row.action1OrgId === 'org-9'), 'incomplete draft remains visible as unmapped');
 const destinationSearch = buildOrganizationMappingRows(organizations, draftRows, { filter: 'All', search: '  northwind   DESTINATION ' });
 assert.equal(destinationSearch.length, 2, 'search matches normalized destination labels and keeps blank rows available in All');
-assert.equal(destinationSearch[0].action1OrgId, 'org-4');
-assert.equal(destinationSearch[1].kind, 'blank-draft');
+assert.equal(destinationSearch[0].kind, 'blank-draft');
+assert.equal(destinationSearch[1].action1OrgId, 'org-4');
+assert.equal(buildOrganizationMappingRows(organizations, draftRows, { filter: 'Unmapped', search: '' })[0].kind, 'blank-draft', 'draft remains visible at the top in Unmapped');
 assert.equal(buildOrganizationMappingRows(organizations, draftRows.slice(0, 1), { filter: 'Unmapped', search: '' }).length, 500, 'a complete draft mapping is excluded from Unmapped');
 
 const firstPage = paginateMappingRows(allRows, 0, 25);

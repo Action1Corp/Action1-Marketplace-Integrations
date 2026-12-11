@@ -2,22 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import { INITIAL_PROVIDER_ID, isUiProviderAvailable, resolveUiProvider } from './providerRegistry.js';
 import { buildMappingSavePlan, buildOrganizationMappingRows, buildPersistRows, executeMappingSavePlan, isCurrentMappingRequest, mappingOptionsForRow, normalizeMappingRows, paginateMappingRows } from './mappingState.mjs';
 
-function Action1OrganizationSelector({ id, label, rowIndex, options, value, disabled, onChange }) {
-  const [open, setOpen] = useState(false);
+function Action1OrganizationSelector({ id, label, rowIndex, options, value, disabled, onChange, openKey, setOpenKey }) {
+  const open = openKey === id;
+  const inputRef = useRef(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const selected = options.find((option) => option.value === value);
   const normalizedQuery = query.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
   const filtered = options.filter((option) => !normalizedQuery || option.name.toLocaleLowerCase('en-US').replace(/\s+/g, ' ').includes(normalizedQuery));
+  useEffect(() => { if (open) inputRef.current?.focus(); }, [open]);
   const selectOption = (option) => {
     onChange(option.value);
     setQuery('');
-    setOpen(false);
+    setOpenKey(null);
     setActiveIndex(0);
   };
   return (
-    <div style={{ position: 'relative', minWidth: 220 }}>
+    <div data-mapping-combobox style={{ position: 'relative', minWidth: 220 }}>
       <input
+        ref={inputRef}
         id={id}
         data-map-org={rowIndex}
         type="search"
@@ -29,19 +32,19 @@ function Action1OrganizationSelector({ id, label, rowIndex, options, value, disa
         aria-activedescendant={open && filtered[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
         placeholder="Search Action1 organizations..."
         value={open ? query : (selected?.name || '')}
-        onFocus={() => { setOpen(true); setQuery(''); setActiveIndex(0); }}
-        onChange={(event) => { setQuery(event.target.value); setOpen(true); setActiveIndex(0); }}
+        onFocus={() => { setOpenKey(id); setQuery(''); setActiveIndex(0); }}
+        onChange={(event) => { setQuery(event.target.value); setOpenKey(id); setActiveIndex(0); }}
         onKeyDown={(event) => {
-          if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); setActiveIndex((index) => Math.min(filtered.length - 1, index + 1)); }
+          if (event.key === 'ArrowDown') { event.preventDefault(); setOpenKey(id); setActiveIndex((index) => Math.min(filtered.length - 1, index + 1)); }
           else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex((index) => Math.max(0, index - 1)); }
           else if (event.key === 'Enter' && open && filtered[activeIndex]) { event.preventDefault(); selectOption(filtered[activeIndex]); }
-          else if (event.key === 'Escape') { setOpen(false); setQuery(''); }
+          else if (event.key === 'Escape') { setOpenKey(null); setQuery(''); }
         }}
         style={styles.input}
         disabled={disabled}
       />
       {open ? (
-        <div id={`${id}-options`} role="listbox" aria-label={`${label} options`} style={{ position: 'absolute', zIndex: 5, top: '100%', left: 0, right: 0, maxHeight: 240, overflowY: 'auto', background: '#fff', border: '1px solid var(--border-color)', borderRadius: 6 }}>
+        <div id={`${id}-options`} role="listbox" aria-label={`${label} options`} style={{ position: 'absolute', zIndex: 5, top: '100%', left: 0, right: 0, maxHeight: 160, overflowY: 'auto', background: '#fff', border: '1px solid var(--border-color)', borderRadius: 6, boxShadow: '0 6px 18px rgba(0,0,0,.14)' }}>
           {filtered.length ? filtered.map((option, index) => (
             <button
               id={`${id}-option-${index}`}
@@ -82,20 +85,22 @@ const EMPTY_ROW = {
 const styles = {
   page: {
     width: '100%',
-    maxWidth: 820,
+    maxWidth: 960,
     margin: '0 auto',
     display: 'grid',
-    gap: '0.5rem'
+    gap: '1rem',
+    fontFamily: 'Arial, Helvetica, sans-serif'
   },
   header: {
     display: 'grid',
-    gap: '0.35rem'
+    gap: '0.4rem'
   },
   panel: {
-    padding: '1.25rem',
-    border: '1px solid var(--border-color)',
+    padding: 0,
+    border: '1px solid #dcdcdc',
     borderRadius: 10,
-    background: 'rgba(255, 255, 255, 0.82)'
+    background: '#fff',
+    overflow: 'visible'
   },
   section: {
     padding: '0.35rem 0',
@@ -134,30 +139,6 @@ const styles = {
     gap: '0.75rem',
     flexWrap: 'wrap'
   },
-  statsRow: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-    gap: '0.75rem'
-  },
-  statCard: {
-    padding: '0.85rem 0.9rem',
-    border: '1px solid var(--border-color)',
-    borderRadius: 8,
-    background: '#fff'
-  },
-  statLabel: {
-    margin: 0,
-    color: '#6B7280',
-    fontSize: '0.78rem',
-    fontWeight: 600,
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em'
-  },
-  statValue: {
-    margin: '0.35rem 0 0',
-    fontSize: '1.2rem',
-    fontWeight: 700
-  },
   statusMessage: {
     margin: 0,
     padding: '0.85rem 0.95rem',
@@ -167,8 +148,10 @@ const styles = {
   },
   input: {
     width: '100%',
-    padding: '0.55rem 0.65rem',
-    border: '1px solid var(--border-color)',
+    height: 40,
+    boxSizing: 'border-box',
+    padding: '0 12px',
+    border: '1px solid #c8cdd5',
     borderRadius: 6,
     background: '#fff'
   },
@@ -178,30 +161,32 @@ const styles = {
   },
   tableHead: {
     textAlign: 'left',
-    padding: '0.55rem 0.65rem',
-    borderBottom: '1px solid var(--border-color)',
+    padding: '0.7rem 1.4rem',
+    borderBottom: '1px solid #ececec',
+    background: '#f7f7f8',
     color: '#4B5563',
     fontSize: '0.82rem',
     textTransform: 'uppercase',
     letterSpacing: '0.03em'
   },
   tableCell: {
-    padding: '0.45rem 0.65rem',
-    borderBottom: '1px solid var(--border-color)',
+    padding: '0.55rem 1.4rem',
+    borderBottom: '1px solid #ececec',
     verticalAlign: 'middle'
   },
   actionCell: {
-    padding: '0.45rem 0.65rem',
-    borderBottom: '1px solid var(--border-color)',
+    padding: '0.55rem 10px',
+    borderBottom: '1px solid #ececec',
     verticalAlign: 'middle',
     whiteSpace: 'nowrap',
-    width: 1
+    width: 120,
+    boxSizing: 'border-box'
   },
   tableButtonRow: {
     display: 'flex',
     alignItems: 'center',
     gap: '0.75rem',
-    marginTop: '0.9rem',
+    marginTop: 0,
     flexWrap: 'wrap'
   },
   tableFeedback: {
@@ -251,7 +236,7 @@ function Mapping({ integration }) {
   const [destinationPageComplete, setDestinationPageComplete] = useState(false);
   const [destinationLoading, setDestinationLoading] = useState(false);
   const [organizationSearch, setOrganizationSearch] = useState('');
-  const [mappingFilter, setMappingFilter] = useState('All');
+  const [mappingFilter, setMappingFilter] = useState('Mapped');
   const [mappingPage, setMappingPage] = useState(0);
   const [activeProviderId, setActiveProviderId] = useState(INITIAL_PROVIDER_ID);
   const [settings, setSettings] = useState({});
@@ -271,6 +256,11 @@ function Mapping({ integration }) {
   const [autoMatchBusy, setAutoMatchBusy] = useState(false);
   const [autoMatchError, setAutoMatchError] = useState('');
   const [autoMatchMessage, setAutoMatchMessage] = useState('');
+  const [autoMatchOutcome, setAutoMatchOutcome] = useState('success');
+  const [openCombobox, setOpenCombobox] = useState(null);
+  const autoMatchTriggerRef = useRef(null);
+  const autoMatchDialogRef = useRef(null);
+  const autoMatchWasOpen = useRef(false);
   const savedMappingsRef = useRef(savedMappings);
   const draftRowsRef = useRef(draftRows);
   const requestGeneration = useRef(0);
@@ -279,6 +269,20 @@ function Mapping({ integration }) {
   const destinationContext = useRef({ providerId: activeProviderId, query: '' });
   const activeProviderRef = useRef(activeProviderId);
   activeProviderRef.current = activeProviderId;
+
+  useEffect(() => {
+    if (!openCombobox) return undefined;
+    const closeOutside = (event) => {
+      if (!event.target?.closest?.('[data-mapping-combobox]')) setOpenCombobox(null);
+    };
+    document.addEventListener('mousedown', closeOutside);
+    return () => document.removeEventListener('mousedown', closeOutside);
+  }, [openCombobox]);
+  useEffect(() => {
+    if (autoMatchPreview) autoMatchDialogRef.current?.focus();
+    else if (autoMatchWasOpen.current) autoMatchTriggerRef.current?.focus();
+    autoMatchWasOpen.current = Boolean(autoMatchPreview);
+  }, [Boolean(autoMatchPreview)]);
 
   const provider = resolveUiProvider(activeProviderId);
   const providerAvailable = isUiProviderAvailable(provider);
@@ -480,12 +484,12 @@ function Mapping({ integration }) {
   };
 
   const addMappingRow = () => {
-    const next = draftRowsRef.current.concat({ ...EMPTY_ROW });
+    const next = [{ ...EMPTY_ROW, addMappingDraft: true }, ...draftRowsRef.current];
     draftRowsRef.current = next;
     setDraftRows(next);
-    setMappingFilter('All');
     setOrganizationSearch('');
-    setMappingPage(Math.floor((draftRows.length + action1Organizations.length) / 25));
+    setMappingPage(0);
+    setOpenCombobox('map-org-0');
     setSaveMessage('');
     setSaveError('');
   };
@@ -520,6 +524,7 @@ function Mapping({ integration }) {
     setAutoMatchBusy(true);
     setAutoMatchError('');
     setAutoMatchMessage('');
+    setAutoMatchOutcome('success');
     try {
       const data = await invokeAction(ACTIONS.previewAutoMatch, activeProviderRef.current, { draftRows: draftRowsRef.current });
       if (data.complete && activeProviderRef.current !== data.providerId) throw new Error('The active ticketing system changed. Refresh Mapping and run Auto Match again.');
@@ -563,6 +568,7 @@ function Mapping({ integration }) {
         setDraftRows(nextDraft);
       }
       setAutoMatchMessage(data.message || `Applied ${data.applied || 0} matches; skipped ${data.skipped || 0}; failed ${data.failed || 0}.`);
+      setAutoMatchOutcome(data.failed || data.skipped ? 'warning' : 'success');
       setAutoMatchPreview(null);
     } catch (error) {
       setAutoMatchError(error?.message || 'Unable to apply Auto Match.');
@@ -608,7 +614,13 @@ function Mapping({ integration }) {
   );
   const DestinationFields = provider?.DestinationMappingFields;
   const projectedRows = buildOrganizationMappingRows(action1Organizations, draftRows, { filter: mappingFilter, search: organizationSearch });
-  const page = paginateMappingRows(projectedRows, mappingPage, 25);
+  const page = paginateMappingRows(projectedRows, mappingPage, 10);
+  const mappedOrganizationIds = new Set(draftRows.filter((row) => row.action1OrgId && row.destinationId).map((row) => row.action1OrgId));
+  const mappedCount = action1Organizations.filter((organization) => mappedOrganizationIds.has(String(organization.id ?? organization.value ?? ''))).length;
+  const unmappedCount = Math.max(0, action1Organizations.length - mappedCount);
+  const dirtyPlan = buildMappingSavePlan(savedMappings, buildPersistRows(draftRows, action1Organizations, destinationOptions).persistRows);
+  const hasIncompleteDraft = draftRows.some((row) => !row.action1OrgId || !row.destinationId);
+  const hasUnsavedChanges = dirtyPlan.deletes.length > 0 || dirtyPlan.saves.length > 0 || hasIncompleteDraft;
 
   return (
     <div style={styles.page}>
@@ -617,33 +629,12 @@ function Mapping({ integration }) {
         <p style={styles.description}>
           Map Action1 organizations to the active ticketing system so qualifying tickets use the correct destination organization.
         </p>
-        <p style={styles.description} aria-label="Active ticketing system">
-          Active ticketing system: {provider?.label || activeProviderId}
-        </p>
       </div>
-
-      <div className="glass-panel" style={styles.panel}>
-        <div style={styles.headingRow}>
-          <div style={styles.buttonRow}>
-            <button className="btn-secondary" type="button" onClick={() => refreshDiscovery()} disabled={discovering}>
-              {discovering ? 'Refreshing Discovery...' : 'Refresh Discovery'}
-            </button>
-          </div>
-        </div>
-        <div style={styles.statsRow}>
-          <div style={styles.statCard}>
-            <p style={styles.statLabel}>Saved Mappings</p>
-            <p style={styles.statValue}>{savedMappings.length}</p>
-          </div>
-          <div style={styles.statCard}>
-            <p style={styles.statLabel}>Action1 Organizations</p>
-            <p style={styles.statValue}>{action1Organizations.length}</p>
-          </div>
-          <div style={styles.statCard}>
-            <p style={styles.statLabel}>Loaded {provider?.label || 'Destination'} Options</p>
-            <p style={styles.statValue}>{destinationOptions.length}</p>
-          </div>
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '0 0 2px', color: '#374151', fontSize: 13 }}>
+        <div aria-label="Discovery metadata">Active ticketing system: <strong>{provider?.label || activeProviderId}</strong><span style={{ margin: '0 8px', color: '#a3a3a3' }}>·</span><strong>{action1Organizations.length}</strong> Action1 organizations<span style={{ margin: '0 8px', color: '#a3a3a3' }}>·</span><strong>{destinationOptions.length}</strong> {provider?.label || 'destination'} companies loaded</div>
+        <button className="btn-secondary" type="button" aria-label="Refresh Discovery" onClick={() => refreshDiscovery()} disabled={discovering} style={{ border: 0, background: 'transparent', color: '#0b3a8f' }}>
+          <span aria-hidden="true">⟳</span> {discovering ? 'Refreshing discovery...' : 'Refresh discovery'}
+        </button>
       </div>
 
       {pageError && (
@@ -666,49 +657,41 @@ function Mapping({ integration }) {
       {autoMatchError && !autoMatchPreview && <div role="alert" style={{ ...styles.statusMessage, background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C' }}>{autoMatchError}</div>}
 
       <div className="glass-panel" style={styles.panel}>
-        <div style={styles.headingRow}>
+        <div style={{ padding: '18px 24px 0' }}>
           <div>
             <h2 style={styles.cardTitle}>Organization Mapping</h2>
             <p style={styles.description}>Choose a destination customer for each Action1 organization.</p>
           </div>
         </div>
-        <div style={{ ...styles.headingRow, marginBottom: '0.75rem' }}>
-          <div style={{ ...styles.buttonRow, flex: '1 1 320px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '14px 24px 16px' }}>
+          <div role="tablist" aria-label="Mapping status filter" style={{ display: 'flex', gap: 2, padding: 4, borderRadius: 8, background: '#f0f1f3' }}>
+            {[
+              ['Mapped', mappedCount], ['Unmapped', unmappedCount], ['All', action1Organizations.length]
+            ].map(([filter, count]) => <button key={filter} type="button" role="tab" aria-selected={mappingFilter === filter} onClick={() => { setMappingFilter(filter); setMappingPage(0); }} style={{ padding: '7px 10px', border: 0, borderRadius: 6, background: mappingFilter === filter ? '#fff' : 'transparent', color: mappingFilter === filter ? '#0b3a8f' : '#374151', fontWeight: mappingFilter === filter ? 700 : 500, boxShadow: mappingFilter === filter ? '0 1px 3px rgba(0,0,0,.16)' : 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>{filter} <span style={{ display: 'inline-flex', minWidth: 20, height: 20, boxSizing: 'border-box', alignItems: 'center', justifyContent: 'center', padding: '0 5px', marginLeft: 4, borderRadius: 10, background: mappingFilter === filter ? '#0b3a8f' : '#e2e4e8', color: mappingFilter === filter ? '#fff' : '#3d3d3d', fontSize: 12 }}>{count}</span></button>)}
+          </div>
+          <div style={{ flex: '1 1 240px', minWidth: 180, position: 'relative' }}>
+            <span aria-hidden="true" style={{ position: 'absolute', left: 12, top: 10, color: '#5b6470' }}>⌕</span>
             <input
               type="search"
               aria-label="Search organizations"
               placeholder="Search organizations..."
               value={organizationSearch}
               onChange={(event) => { setOrganizationSearch(event.target.value); setMappingPage(0); }}
-              style={{ ...styles.input, flex: '1 1 240px', maxWidth: 440 }}
+              style={{ ...styles.input, paddingLeft: 36, width: '100%' }}
             />
-            <select
-              aria-label="Mapping filter"
-              value={mappingFilter}
-              onChange={(event) => { setMappingFilter(event.target.value); setMappingPage(0); }}
-              style={{ ...styles.input, width: 'auto', minWidth: 130 }}
-            >
-              <option value="All">All</option>
-              <option value="Mapped">Mapped</option>
-              <option value="Unmapped">Unmapped</option>
-            </select>
           </div>
-          <div style={styles.buttonRow}>
-            <button className="btn-secondary" type="button" onClick={addMappingRow} disabled={!mappingReady}>
-              + Add Mapping
-            </button>
-            <button className="btn-secondary" type="button" onClick={openAutoMatchPreview} disabled={!mappingReady || loading || discovering || saving || autoMatchBusy}>
-              Auto Match
-            </button>
+          <div style={{ ...styles.buttonRow, marginLeft: 'auto', gap: 8 }}>
+            <button ref={autoMatchTriggerRef} className="btn-secondary" type="button" onClick={openAutoMatchPreview} disabled={!mappingReady || loading || discovering || saving || autoMatchBusy} style={{ borderColor: '#0b3a8f', color: '#0b3a8f' }}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg> Auto Match</button>
+            <button className="btn-primary" type="button" onClick={addMappingRow} disabled={!mappingReady}>+ Add Mapping</button>
           </div>
         </div>
-        <div style={{ ...styles.section, overflowX: 'auto' }}>
-          <table style={styles.table}>
+        <div style={styles.section}>
+          <table style={{ ...styles.table, tableLayout: 'fixed' }}>
             <thead>
               <tr>
                 <th style={styles.tableHead}>Action1 Organization</th>
                 <th style={styles.tableHead}>Destination Customer</th>
-                <th style={styles.tableHead}>Action</th>
+                <th style={{ ...styles.tableHead, width: 120, boxSizing: 'border-box', padding: '0.7rem 10px' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -741,10 +724,11 @@ function Mapping({ integration }) {
                 }));
                 const selectedDestinationOption = destinationFieldOptions.find((option) => String(option.id) === String(row.destinationId)) || null;
                 const destinationResultOptions = destinationFieldOptions.filter((option) => destinationOptions.some((current) => String(current.id) === String(option.id)));
+                const hasIncompleteMapping = draftIndex !== null && (!row.action1OrgId || !row.destinationId);
 
                 return (
                   <tr key={projectedRow.key} data-mapping-row={projectedRow.kind}>
-                    <td style={styles.tableCell}>
+                    <td style={{ ...styles.tableCell, verticalAlign: hasIncompleteMapping ? 'top' : styles.tableCell.verticalAlign }}>
                       {projectedRow.kind === 'blank-draft' ? (
                         <>
                           <Action1OrganizationSelector
@@ -754,12 +738,14 @@ function Mapping({ integration }) {
                             options={sourceOptions}
                             value={row.action1OrgId}
                             disabled={sourceOptions.length === 0 || Boolean(action1Error)}
+                            openKey={openCombobox}
+                            setOpenKey={setOpenCombobox}
                             onChange={(value) => {
                               const selected = sourceOptions.find((option) => option.value === value);
                               updateRow(rowIndex, 'action1OrgId', 'action1OrgName', value, selected?.name || '');
                             }}
                           />
-                          {!row.action1OrgId || !row.destinationId ? <div style={{ ...styles.description, fontSize: '0.78rem' }}>Incomplete draft row</div> : null}
+                          {!row.action1OrgId || !row.destinationId ? <div style={{ ...styles.description, fontSize: '0.78rem' }}>{row.action1OrgId ? 'Incomplete mapping' : 'Incomplete draft row'}</div> : null}
                         </>
                       ) : (
                         <>
@@ -768,7 +754,7 @@ function Mapping({ integration }) {
                         </>
                       )}
                     </td>
-                    <td style={styles.tableCell}>
+                    <td style={{ ...styles.tableCell, verticalAlign: hasIncompleteMapping ? 'top' : styles.tableCell.verticalAlign }}>
                       {DestinationFields ? (
                         <DestinationFields
                           providerId={activeProviderId}
@@ -790,6 +776,8 @@ function Mapping({ integration }) {
                           complete={destinationPageComplete}
                           onSearch={searchDestinationOptions}
                           onLoadMore={loadMoreDestinationOptions}
+                          openKey={openCombobox}
+                          setOpenKey={setOpenCombobox}
                           onChange={(id, name) => updateProjectedRow(projectedRow, 'destinationId', 'destinationName', id, name)}
                           onRefresh={() => refreshDiscovery()}
                         />
@@ -810,7 +798,7 @@ function Mapping({ integration }) {
                           aria-label={`Remove mapping row ${visibleIndex + 1}`}
                           onClick={() => removeDraftRow(rowIndex)}
                         >Remove</button>
-                      ) : '—'}
+                        ) : null}
                     </td>
                   </tr>
                 );
@@ -818,7 +806,7 @@ function Mapping({ integration }) {
             </tbody>
           </table>
         </div>
-        <div style={styles.tableButtonRow}>
+        <div style={{ ...styles.tableButtonRow, padding: '13px 24px', borderTop: '1px solid #ececec', background: '#fafafa' }}>
           <div aria-live="polite">{page.total ? `Showing ${page.start}–${page.end} of ${page.total}` : 'Showing 0–0 of 0'}</div>
           <button className="btn-secondary" type="button" onClick={() => setMappingPage((current) => Math.max(0, current - 1))} disabled={page.page <= 0}>
             Previous
@@ -826,16 +814,17 @@ function Mapping({ integration }) {
           <button className="btn-secondary" type="button" onClick={() => setMappingPage((current) => Math.min(page.pageCount - 1, current + 1))} disabled={page.page >= page.pageCount - 1}>
             Next
           </button>
+          <span style={{ marginLeft: 'auto', color: hasUnsavedChanges ? '#555' : '#777', fontSize: 13 }} aria-live="polite">{hasUnsavedChanges ? 'Unsaved changes' : ''}</span>
           <button
             className="btn-primary"
             type="button"
             onClick={saveMappings}
-            disabled={!mappingReady || saving || Boolean(action1Error) || Boolean(destinationError)}
+            disabled={!mappingReady || saving || !hasUnsavedChanges || Boolean(action1Error) || Boolean(destinationError)}
           >
             {saving ? 'Saving...' : 'Save Changes'}
           </button>
-          <div style={styles.tableFeedback} data-save-feedback>
-            {autoMatchMessage && <div role="status" style={{ ...styles.statusMessage, width: '100%', background: '#F0FDF4', border: '1px solid #BBF7D0', color: '#166534' }}>{autoMatchMessage}</div>}
+          <div style={{ ...styles.tableFeedback, flexBasis: '100%', minHeight: 0 }} data-save-feedback>
+            {autoMatchMessage && <div role="status" style={{ ...styles.statusMessage, width: '100%', background: autoMatchOutcome === 'success' ? '#F0FDF4' : '#FFFBEB', border: autoMatchOutcome === 'success' ? '1px solid #BBF7D0' : '1px solid #FDE68A', color: autoMatchOutcome === 'success' ? '#166534' : '#92400E' }}>{autoMatchMessage}</div>}
             {saveMessage && (
               <div style={{ ...styles.statusMessage, width: '100%', background: '#F0FDF4', border: '1px solid #BBF7D0', color: '#166534' }}>
                 {saveMessage}
@@ -850,30 +839,39 @@ function Mapping({ integration }) {
         </div>
       </div>
       {autoMatchPreview ? (
-        <div role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !autoMatchBusy) setAutoMatchPreview(null); }} style={{ position: 'fixed', inset: 0, zIndex: 20, display: 'grid', placeItems: 'center', padding: '1rem', background: 'rgba(17, 24, 39, 0.48)' }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="auto-match-title" className="glass-panel" style={{ ...styles.panel, width: 'min(720px, 100%)', maxHeight: '85vh', overflow: 'auto', background: '#fff' }}>
-            <div style={{ ...styles.headingRow, alignItems: 'center' }}>
-              <h2 id="auto-match-title" style={styles.cardTitle}>Auto Match Organizations</h2>
-              <button type="button" className="btn-secondary" aria-label="Close Auto Match preview" onClick={() => setAutoMatchPreview(null)} disabled={autoMatchBusy}>×</button>
-            </div>
-            {autoMatchPreview.complete ? <p>{autoMatchPreview.analyzedCount} unmapped Action1 organizations analyzed</p> : <div role="alert" style={{ ...styles.statusMessage, background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E' }}>{autoMatchPreview.message || 'Destination discovery is incomplete. Apply is unavailable.'}</div>}
-            <div style={styles.buttonRow} aria-label="Auto Match result counts">
-              <span>Exact Matches: {autoMatchPreview.counts?.exact || 0}</span><span>Unmatched: {autoMatchPreview.counts?.unmatched || 0}</span><span>Ambiguous: {autoMatchPreview.counts?.ambiguous || 0}</span>
-            </div>
-            {autoMatchPreview.complete ? <>
-              <div role="tablist" aria-label="Auto Match results" style={{ ...styles.buttonRow, margin: '1rem 0' }}>
-                {[['exact', 'Exact Matches'], ['unmatched', 'Unmatched'], ['ambiguous', 'Ambiguous']].map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={autoMatchCategory === key} onClick={() => setAutoMatchCategory(key)} className={autoMatchCategory === key ? 'btn-primary' : 'btn-secondary'}>{label}</button>)}
+        <div role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !autoMatchBusy) setAutoMatchPreview(null); }} style={{ position: 'fixed', inset: 0, zIndex: 20, display: 'grid', placeItems: 'center', padding: '1rem', background: 'rgba(20, 26, 38, 0.48)' }}>
+          <section ref={autoMatchDialogRef} tabIndex={-1} onKeyDown={(event) => {
+            if (event.key === 'Escape' && !autoMatchBusy) { event.preventDefault(); setAutoMatchPreview(null); return; }
+            if (event.key !== 'Tab') return;
+            const focusable = Array.from(autoMatchDialogRef.current?.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex="0"]') || []);
+            if (!focusable.length) return;
+            const first = focusable[0], last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+          }} role="dialog" aria-modal="true" aria-labelledby="auto-match-title" className="glass-panel" style={{ ...styles.panel, width: 'min(640px, 100%)', maxHeight: 'min(80vh, 620px)', display: 'flex', flexDirection: 'column', background: '#fff', boxShadow: '0 18px 55px rgba(0,0,0,.22)' }}>
+            <div style={{ padding: '20px 24px 14px', borderBottom: '1px solid #ececec' }}>
+              <div style={{ ...styles.headingRow, alignItems: 'flex-start', marginBottom: 8 }}>
+                <div><h2 id="auto-match-title" style={styles.cardTitle}>Auto match organizations</h2><p style={{ ...styles.description, marginTop: 3 }}>{autoMatchPreview.analyzedCount} unmapped Action1 organizations analyzed against {destinationOptions.length} loaded {provider?.label || 'destination'} companies</p></div>
               </div>
-              <div role="tabpanel" style={{ display: 'grid', gap: '0.35rem', maxHeight: 360, overflowY: 'auto' }}>
-                {(autoMatchPreview[autoMatchCategory === 'exact' ? 'exactMatches' : autoMatchCategory] || []).map((item) => <div key={`${autoMatchCategory}-${item.action1OrgId}`} style={{ display: 'grid', gridTemplateColumns: autoMatchCategory === 'exact' ? '24px 1fr 1fr' : '1fr 1fr', gap: '0.6rem', alignItems: 'center', padding: '0.55rem', borderBottom: '1px solid var(--border-color)' }}>
+              {autoMatchPreview.complete ? <div role="tablist" aria-label="Auto Match results" style={{ display: 'inline-flex', gap: 2, padding: 4, borderRadius: 8, background: '#f0f1f3' }}>
+                {[
+                  ['exact', 'Exact matches', autoMatchPreview.counts?.exact || 0], ['unmatched', 'Unmatched', autoMatchPreview.counts?.unmatched || 0], ['ambiguous', 'Ambiguous', autoMatchPreview.counts?.ambiguous || 0]
+                ].map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={autoMatchCategory === key} onClick={() => setAutoMatchCategory(key)} style={{ border: 0, borderRadius: 6, padding: '7px 10px', background: autoMatchCategory === key ? '#fff' : 'transparent', color: autoMatchCategory === key ? '#0b3a8f' : '#374151', fontWeight: autoMatchCategory === key ? 700 : 500, boxShadow: autoMatchCategory === key ? '0 1px 3px rgba(0,0,0,.16)' : 'none' }}>{label} <span style={{ display: 'inline-flex', minWidth: 20, justifyContent: 'center', padding: '1px 5px', marginLeft: 3, borderRadius: 10, background: autoMatchCategory === key ? '#0b3a8f' : '#e2e4e8', color: autoMatchCategory === key ? '#fff' : '#3d3d3d', fontSize: 12 }}>{count}</span></button>)}
+              </div> : null}
+            </div>
+            {!autoMatchPreview.complete ? <div role="alert" style={{ ...styles.statusMessage, margin: 20, background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E' }}>{autoMatchPreview.message || 'Destination discovery is incomplete. Apply is unavailable.'}</div> : null}
+            {autoMatchPreview.complete ? <>
+              <div role="tabpanel" style={{ display: 'grid', gap: 0, minHeight: 230, overflowY: 'auto' }}>
+                {(autoMatchPreview[autoMatchCategory === 'exact' ? 'exactMatches' : autoMatchCategory] || []).map((item) => <div key={`${autoMatchCategory}-${item.action1OrgId}`} style={{ display: 'grid', gridTemplateColumns: autoMatchCategory === 'exact' ? '24px minmax(0,1fr) 24px minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr)', gap: 8, alignItems: 'center', padding: '12px 24px', borderBottom: '1px solid #ececec' }}>
                   {autoMatchCategory === 'exact' ? <input type="checkbox" aria-label={`Select ${item.action1OrgName}`} data-auto-match-source={item.action1OrgId} checked={selectedAutoMatches.includes(item.action1OrgId)} onChange={(event) => setSelectedAutoMatches((current) => event.target.checked ? [...new Set([...current, item.action1OrgId])] : current.filter((id) => id !== item.action1OrgId))} /> : null}
-                  <span>{item.action1OrgName}</span><span>{autoMatchCategory === 'exact' ? `→ ${item.destinationName}` : item.reason || ''}</span>
+                  <span>{item.action1OrgName}</span>{autoMatchCategory === 'exact' ? <span aria-hidden="true" style={{ color: '#0b3a8f' }}>→</span> : null}<span style={{ color: autoMatchCategory === 'exact' ? '#1f1f1f' : '#666' }}>{autoMatchCategory === 'exact' ? item.destinationName : item.reason || (autoMatchCategory === 'ambiguous' ? 'Review possible matches' : 'No matching company')}</span>
                 </div>)}
-                {(autoMatchPreview[autoMatchCategory === 'exact' ? 'exactMatches' : autoMatchCategory] || []).length === 0 ? <p role="status">No {autoMatchCategory} results.</p> : null}
+                {(autoMatchPreview[autoMatchCategory === 'exact' ? 'exactMatches' : autoMatchCategory] || []).length === 0 ? <div role="status" style={{ display: 'grid', placeItems: 'center', minHeight: 220, padding: 24, textAlign: 'center' }}><div><span aria-hidden="true" style={{ display: 'grid', placeItems: 'center', width: 44, height: 44, margin: '0 auto 10px', borderRadius: 22, background: '#eef2fa', color: '#0b3a8f', fontSize: 22 }}>⌕</span><strong>No {autoMatchCategory === 'exact' ? 'exact matches' : autoMatchCategory === 'ambiguous' ? 'ambiguous matches' : 'unmatched organizations'}</strong></div></div> : null}
               </div>
             </> : null}
             {autoMatchError && <p role="alert" style={{ color: '#B91C1C' }}>{autoMatchError}</p>}
-            <div style={{ ...styles.buttonRow, justifyContent: 'flex-end', marginTop: '1rem' }}>
+            <div style={{ padding: '14px 24px', borderTop: '1px solid #ececec', background: '#fafafa', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginTop: 'auto' }}>
+              <span style={{ marginRight: 'auto', color: '#666', fontSize: 12 }}>Applying matches saves them immediately.</span>
               <button type="button" className="btn-secondary" onClick={() => setAutoMatchPreview(null)} disabled={autoMatchBusy}>Cancel</button>
               <button type="button" className="btn-primary" onClick={applyAutoMatches} disabled={!autoMatchPreview.complete || autoMatchBusy || selectedAutoMatches.length === 0}>{autoMatchBusy ? 'Applying...' : `Apply Matches (${selectedAutoMatches.length})`}</button>
             </div>
