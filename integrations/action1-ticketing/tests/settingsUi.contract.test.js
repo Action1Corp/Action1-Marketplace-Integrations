@@ -42,7 +42,7 @@ function run() {
   assert(source.includes("fetch('/api/settings'"), 'Settings Save should use the standard Marketplace settings API');
   assert(source.includes('Ticket Routing &amp; Lifecycle'), 'Settings.jsx should render the combined Ticket Routing & Lifecycle section title');
   assert(source.includes('Signal Filters'), 'Settings.jsx should render one visible Signal Filters section');
-  assert(source.includes("if (groupName === 'Lifecycle') {\n            const lifecycleSetting"), 'Settings.jsx should keep lifecycle policy in the shared Ticket Routing & Lifecycle section');
+  assert(source.includes("if (groupName === 'Lifecycle') {\n            const RoutingFields"), 'Settings.jsx should render provider routing and shared lifecycle behavior in Ticket Configuration');
   assert(source.includes("if (groupName === 'Grouped Ticketing' || groupName === 'Operational Safeguards') {\n            return null;"), 'Settings.jsx should suppress separate Grouped Ticketing and Operational Safeguards top-level sections');
   assert(!source.includes('Team (optional)'), 'Settings.jsx should not expose optional wording in the Team label');
   assert(!source.includes('New PSA Ticket Status (optional)'), 'Settings.jsx should not expose optional wording in the New PSA Ticket Status label');
@@ -108,16 +108,16 @@ function run() {
   assert(!source.includes("background: currentValue === option.value ? '#EFF6FF' : '#fff'"), 'Settings.jsx should not use the older heavier selected-radio background treatment for Existing Open Ticket Behavior');
   assert(source.includes('const pageStyles = {'), 'Settings.jsx should define a shared page-shell style object');
   assert(source.includes("width: '100%'"), 'Settings.jsx should use the shared full-width page shell');
-  assert(source.includes("maxWidth: 820"), 'Settings.jsx should use the shared centered max-width page shell');
+  assert(source.includes("maxWidth: 880"), 'Settings.jsx should use the requested centered Settings content width');
   assert(source.includes("margin: '0 auto'"), 'Settings.jsx should center the page shell like Mapping and Sync');
-  assert(source.includes("display: 'grid',\n    gap: '0.5rem'"), 'Settings.jsx should use the shared page-shell grid spacing convention');
-  assert(source.includes("form: {\n    display: 'grid',\n    gap: '0.5rem'\n  }"), 'Settings.jsx should give top-level settings cards the same shared vertical gap inside the form shell');
+  assert(source.includes("display: 'grid',\n    gap: '1rem'"), 'Settings.jsx should use compact vertical spacing for the page shell');
+  assert(source.includes("form: {\n    display: 'grid',\n    gap: '1rem'\n  }"), 'Settings.jsx should space the Settings sections consistently');
   assert(source.includes("cardTitle: {\n    margin: 0,\n    fontSize: '1.125rem'"), 'Settings.jsx should define the shared section-heading typography baseline');
   assert(source.includes('<h1 className="page-title" style={pageStyles.title}>Settings</h1>'), 'Settings.jsx should render a page-level Settings title');
   assert(source.includes('Configure ticket routing, lifecycle behavior, Action1 signal rules, and diagnostics.'), 'Settings.jsx should render the approved page-level Settings description');
   assert(source.includes('activeProviderId') && source.includes('viewedProviderId'), 'Settings should use the persisted active provider for discovery');
-  assert(source.includes('action1-ticketing-settings-bottom-spacer'), 'Settings.jsx should render an explicit bottom spacer before the shared Save Settings button');
-  assert(source.includes("style={{ height: 12 }}"), 'Settings.jsx should tighten the bottom spacer before the shared Save Settings action');
+  assert(source.includes('action1-ticketing-settings-savebar'), 'Settings.jsx should render the sticky Save Settings bar');
+  assert(source.includes("position: 'sticky'"), 'Settings.jsx should keep the save bar visible while scrolling');
 
   const teamIndex = source.indexOf("[teamField, ticketTypeField]");
   const statusIndex = source.indexOf("[newStatusField, categoryField]");
@@ -139,12 +139,12 @@ function run() {
   const signalFiltersBlockStart = source.indexOf('const renderSignalFiltersSection = (fields) => {');
   const signalFiltersBlockEnd = source.indexOf('const renderSettingControl = (setting) => {', signalFiltersBlockStart);
   const signalFiltersBlock = signalFiltersBlockStart === -1 ? '' : source.slice(signalFiltersBlockStart, signalFiltersBlockEnd === -1 ? undefined : signalFiltersBlockEnd);
-  const bottomSpacerIndex = source.indexOf('action1-ticketing-settings-bottom-spacer');
-  const finalSaveButtonIndex = source.lastIndexOf("type=\"submit\" disabled={saving}");
+  const savebarIndex = source.indexOf('action1-ticketing-settings-savebar');
+  const finalSaveButtonIndex = source.lastIndexOf('disabled={saving || !hasUnsavedChanges}');
   assert(signalFiltersIndex !== -1 && ticketModeIndex !== -1, 'Settings.jsx should include Signal Filters and ticket mode together');
   assert(signalFiltersBlock.includes('Ticket creation mode'), 'Settings.jsx should place grouped ticket mode inside the Signal Filters section renderer');
   assert(signalFiltersBlock.includes('TicketingMaxOpenTicketsPerOrganization'), 'Settings.jsx should place max-open safeguards inside the Signal Filters section renderer');
-  assert(bottomSpacerIndex !== -1 && finalSaveButtonIndex !== -1 && bottomSpacerIndex < finalSaveButtonIndex, 'Settings.jsx should place the explicit bottom spacer before the final Save Settings action');
+  assert(savebarIndex !== -1 && finalSaveButtonIndex !== -1 && savebarIndex < finalSaveButtonIndex, 'Settings.jsx should place the dirty-state Save button in the sticky save bar');
 }
 
 try {

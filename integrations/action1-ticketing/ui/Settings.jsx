@@ -100,10 +100,10 @@ const SIGNAL_FILTER_CARD_STYLE = {
 const pageStyles = {
   page: {
     width: '100%',
-    maxWidth: 820,
+  maxWidth: 880,
     margin: '0 auto',
     display: 'grid',
-    gap: '0.5rem'
+    gap: '1rem'
   },
   header: {
     display: 'grid',
@@ -111,7 +111,7 @@ const pageStyles = {
   },
   form: {
     display: 'grid',
-    gap: '0.5rem'
+    gap: '1rem'
   },
   title: {
     margin: 0,
@@ -301,6 +301,7 @@ function Settings({ integration }) {
   const [storedSecrets, setStoredSecrets] = useState({});
   const [saveMessage, setSaveMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const [discoveryRefreshed, setDiscoveryRefreshed] = useState(false);
   const [closedStatusesMenuOpen, setClosedStatusesMenuOpen] = useState(false);
   const closedStatusesMenuRef = useRef(null);
   const [discoveryState, setDiscoveryState] = useState({
@@ -361,8 +362,17 @@ function Settings({ integration }) {
     return payload;
   };
 
+  const buildSavePayload = (currentSettings) => {
+    const connectionKeys = viewedProvider?.connectionSettingKeys || [];
+    return buildSettingsSettingsPayload({ settings: currentSettings, settingsSchema,
+      providerSettingsKeys: (viewedProvider?.settingsKeys || []).filter((key) => !connectionKeys.includes(key)),
+      connectionSettingKeys: connectionKeys, sensitiveSettingKeys: sensitiveSettings, integration, serializeSettingValue });
+  };
+  const hasUnsavedChanges = JSON.stringify(buildSavePayload(settings)) !== JSON.stringify(buildSavePayload(savedSettingsSnapshot));
+
   const loadDiscovery = async (settingsSnapshot, options = {}) => {
     const { silent = false, storedSecretsSnapshot = storedSecrets } = options;
+    if (!silent) setDiscoveryRefreshed(false);
     if (!hasSavedConnection({ providerId: viewedProviderId, provider: viewedProvider, savedSettings: settingsSnapshot, storedSecrets: storedSecretsSnapshot })) {
       setDiscoveryState({ loading: false, error: '', loaded: false, data: { teams: [], ticketTypes: [], statuses: [], categories: [], ticketTypeDetail: null } });
       return;
@@ -401,6 +411,7 @@ function Settings({ integration }) {
           optionsByKind: data?.optionsByKind && typeof data.optionsByKind === 'object' ? data.optionsByKind : {}
         }
       });
+      if (!silent) setDiscoveryRefreshed(true);
     } catch (error) {
       if (!isCurrentProviderRequest(requestIdentity, { providerId: viewedProviderRef.current, generation: requestGeneration.current, settingsFingerprint: JSON.stringify(settingsRef.current) })) return;
       setDiscoveryState((current) => ({
@@ -476,14 +487,11 @@ function Settings({ integration }) {
   const save = async (event) => {
     event.preventDefault(); setSaving(true); setSaveMessage('');
     try {
-      const connectionKeys = viewedProvider?.connectionSettingKeys || [];
-      const payload = buildSettingsSettingsPayload({ settings, settingsSchema,
-        providerSettingsKeys: (viewedProvider?.settingsKeys || []).filter((key) => !connectionKeys.includes(key)),
-        connectionSettingKeys: connectionKeys, sensitiveSettingKeys: sensitiveSettings, integration, serializeSettingValue });
+      const payload = buildSavePayload(settings);
       const response = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || result.ok === false) throw new Error(result.message || 'Unable to save settings.');
-      setSavedSettingsSnapshot((current) => ({ ...current, ...payload })); setSaveMessage('Settings saved successfully.');
+      setSavedSettingsSnapshot(settings); setSaveMessage('Settings saved successfully.');
     } catch (error) { setSaveMessage(error?.message || 'Unable to save settings.'); }
     finally { setSaving(false); }
   };
@@ -593,7 +601,7 @@ function Settings({ integration }) {
           onClick={() => setClosedStatusesMenuOpen((current) => !current)}
           style={{
             width: '100%',
-            minHeight: 42,
+          minHeight: 36,
             border: '1px solid var(--border-color)',
             background: '#fff',
             borderRadius: 8,
@@ -603,33 +611,8 @@ function Settings({ integration }) {
             cursor: 'pointer'
           }}
         >
-          <span
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.4rem',
-              alignItems: 'center',
-              minHeight: 24
-            }}
-          >
-            {selectedOptions.length > 0 ? selectedOptions.map((option) => (
-              <span
-                key={option.value}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  borderRadius: 999,
-                  background: '#E2E8F0',
-                  color: '#0F172A',
-                  padding: '0.22rem 0.55rem',
-                  fontSize: '0.8rem'
-                }}
-              >
-                {option.label}
-              </span>
-            )) : (
-              <span style={{ color: '#64748B', fontSize: '0.9rem' }}>Select one or more statuses</span>
-            )}
+          <span style={{ display: 'block', minHeight: 20, paddingRight: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {selectedOptions.length > 0 ? selectedOptions.map((option) => option.label).join(', ') : <span style={{ color: '#64748B', fontSize: '0.9rem' }}>None selected</span>}
           </span>
           <span
             aria-hidden="true"
@@ -874,7 +857,7 @@ function Settings({ integration }) {
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#526173', marginBottom: '0.55rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Severity
             </div>
-            {renderCheckboxGroup('TicketingVulnerabilitySeverities', VULNERABILITY_SEVERITY_OPTIONS)}
+            <div style={{ minHeight: 140 }}>{renderCheckboxGroup('TicketingVulnerabilitySeverities', VULNERABILITY_SEVERITY_OPTIONS)}</div>
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#526173', margin: '0.95rem 0 0.55rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Remediation status
             </div>
@@ -886,7 +869,7 @@ function Settings({ integration }) {
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#526173', marginBottom: '0.55rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Severity
             </div>
-            {renderCheckboxGroup('TicketingUpdateSeverities', UPDATE_SEVERITY_OPTIONS)}
+            <div style={{ minHeight: 140 }}>{renderCheckboxGroup('TicketingUpdateSeverities', UPDATE_SEVERITY_OPTIONS)}</div>
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#526173', margin: '0.95rem 0 0.55rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Remediation status
             </div>
@@ -1163,14 +1146,23 @@ function Settings({ integration }) {
           }
 
           if (groupName === 'Lifecycle') {
+            const RoutingFields = viewedProvider?.RoutingFields;
             const lifecycleSetting = fields.find((setting) => setting.key === 'TicketingExistingOpenTicketBehavior');
-            return <div key={groupName} className="glass-panel">
-              {!viewedProvider?.RoutingFields && <h3 style={pageStyles.cardTitle}>Ticket Routing &amp; Lifecycle</h3>}
-              {!viewedProvider?.RoutingFields && <p style={{ color: '#526173' }}>Routing fields are supplied by the selected ticketing system. Shared lifecycle behavior applies to the active system.</p>}
-              {viewedProvider?.RoutingFields ? <viewedProvider.RoutingFields settings={settings} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} /> : null}
-              {lifecycleSetting && renderField(lifecycleSetting)}
-              {discoveryState.error && <p role="status">{discoveryState.error}</p>}
-            </div>;
+            return <section key={groupName} className="glass-panel" aria-label="Ticket configuration" style={{ padding: 24, background: '#fff', border: '1px solid #dcdcdc', borderRadius: 10 }}>
+              <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingBottom: 16, marginBottom: 20, borderBottom: '1px solid #ececec', flexWrap: 'wrap' }}>
+                <h2 style={{ ...pageStyles.cardTitle, display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>Ticket configuration <span style={{ color: '#595959', fontSize: 14, fontWeight: 400 }}>{viewedProvider?.label || activeProviderId}</span></h2>
+                <button className="btn-secondary" type="button" onClick={() => loadDiscovery(settings)} disabled={discoveryState.loading} style={{ border: 0, background: 'transparent', color: '#0b3a8f', padding: '8px 4px' }}>
+                  <span aria-hidden="true" style={{ display: 'inline-block', marginRight: 7, animation: discoveryState.loading ? 'action1-settings-spin 1s linear infinite' : undefined }}>↻</span>{discoveryState.loading ? 'Refreshing configuration' : 'Refresh configuration'}
+                </button>
+              </header>
+              <style>{`@keyframes action1-settings-spin { to { transform: rotate(360deg); } }`}</style>
+              {RoutingFields ? <RoutingFields settings={settings} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} /> : <>
+                <p style={{ color: '#526173' }}>Routing fields are supplied by the selected ticketing system. Shared lifecycle behavior applies to the active system.</p>
+                {lifecycleSetting && renderField(lifecycleSetting)}
+              </>}
+              {discoveryState.error && <p role="alert" style={{ color: '#b42318' }}>{discoveryState.error}</p>}
+              {!discoveryState.error && discoveryRefreshed && <div role="status" style={{ color: '#595959', marginTop: 12 }}>Configuration refreshed successfully.</div>}
+            </section>;
           }
 
           if (groupName === 'Signal Filters') {
@@ -1182,6 +1174,14 @@ function Settings({ integration }) {
             return null;
           }
 
+          if (groupName === 'Diagnostics') {
+            const setting = fields.find((row) => row.key === 'TicketingDiagnosticLoggingEnabled');
+            return <section key={groupName} className="glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24, flexWrap: 'wrap', padding: '16px 24px', background: '#fff', border: '1px solid #dcdcdc', borderRadius: 10 }}>
+              <div><h2 style={{ ...pageStyles.cardTitle, fontSize: 16 }}>Diagnostics</h2><p style={{ margin: '4px 0 0', color: '#595959', fontSize: 14 }}>Adds detailed support logs for Action1 Ticketing sync runs.</p></div>
+              {setting && <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}><input type="checkbox" checked={isChecked(getEffectiveValue(setting, settings))} onChange={(event) => setSettings((current) => ({ ...current, [setting.key]: event.target.checked ? 'true' : 'false' }))} /><span>{setting.label}</span></label>}
+            </section>;
+          }
+
 
 
           return (
@@ -1191,14 +1191,10 @@ function Settings({ integration }) {
             </div>
           );
         })}
-        <div
-          className="action1-ticketing-settings-bottom-spacer"
-          aria-hidden="true"
-          style={{ height: 12 }}
-        />
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <button className="btn-primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save Settings'}</button>
-          {saveMessage && <span role="status" style={{ color: /unable|invalid/i.test(saveMessage) ? '#DC2626' : '#15803D' }}>{saveMessage}</span>}
+        <div className="action1-ticketing-settings-savebar" style={{ position: 'sticky', bottom: 0, zIndex: 10, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 16, marginTop: 4, padding: '14px 24px', background: '#fff', borderTop: '1px solid #dcdcdc' }}>
+          <span role="status" aria-live="polite" style={{ marginRight: 'auto', color: hasUnsavedChanges ? '#595959' : '#16803c' }}>{hasUnsavedChanges ? 'Unsaved changes' : saveMessage ? 'Settings saved' : ''}</span>
+          <button className="btn-primary" type="submit" disabled={saving || !hasUnsavedChanges}>{saving ? 'Saving...' : 'Save Settings'}</button>
+          {saveMessage && /unable|invalid/i.test(saveMessage) && <span role="alert" style={{ color: '#b42318' }}>{saveMessage}</span>}
         </div>
       </form>
     </div>

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import react from '@vitejs/plugin-react';
@@ -11,18 +13,17 @@ try {
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '' },
     setSettings() {}, discoveryState: { loading: true, loaded: false, data: { optionsByKind: {} } }
   }));
-  for (const label of ['Service Board', 'Initial Ticket Status', 'Ticket Type', 'Ticket Subtype', 'Ticket Item', 'Priority', 'Source', 'Additional Closed/Resolved Statuses']) assert.match(html, new RegExp(label));
+  for (const label of ['Service Board', 'Initial Ticket Status', 'Ticket Type', 'Ticket Subtype', 'Ticket Item', 'Priority', 'Source', 'Additional closed statuses']) assert.match(html, new RegExp(label));
   assert.match(html, /Service Board \*/);
   assert.match(html, /Initial Ticket Status \*/);
   assert.match(html, /Ticket Type \*/);
-  assert.match(html, /multiple/);
+  const source = fs.readFileSync(path.join(process.cwd(), 'integrations/action1-ticketing/ui/providers/ConnectWiseRoutingFields.jsx'), 'utf8');
+  assert.match(source, /role="listbox"/);
+  assert.match(source, /aria-multiselectable="true"/);
   assert.match(html, /disabled/);
-  assert.match(html, /Ticket Content Update Mode/);
+  assert.match(html, /Ticket content update mode/);
   assert.match(html, /Replace Original Description/);
   assert.match(html, /Append New Note/);
-  assert.match(html, /Internal Note/);
-  assert.match(html, /ConnectWise technicians/);
-  assert.match(html, /Customer Portal visibility is not verified/);
   const configured = renderToStaticMarkup(createElement(RoutingFields, {
     settings: {
       TicketingProvider_connectwise_psa_ServiceBoardId: '10',
@@ -40,12 +41,23 @@ try {
   assert.match(configured, /Stale Initial/);
   assert.match(configured, /Stale Resolved/);
   assert.doesNotMatch(configured, /Native Closed/);
+  const emptyOptions = renderToStaticMarkup(createElement(RoutingFields, {
+    settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10', TicketingProvider_connectwise_psa_TicketTypeId: '30' },
+    setSettings() {}, discoveryState: { loading: false, loaded: true, data: { optionsByKind: { 'service-boards': [{ id: '10', label: 'Board' }], 'board-statuses': [], 'board-types': [{ id: '30', label: 'Type' }], 'board-subtypes': [], 'board-items': [], priorities: [], sources: [] } } }
+  }));
+  assert.match(emptyOptions, /No options returned/);
+  assert.match(emptyOptions, /aria-label="Ticket Subtype" disabled/);
+  assert.match(emptyOptions, /aria-label="Ticket Item" disabled/);
+  assert.match(emptyOptions, /aria-label="Source" disabled/);
   const appendSelected = renderToStaticMarkup(createElement(RoutingFields, {
     settings: { TicketingProvider_connectwise_psa_TicketContentUpdateMode: 'append-new-note' },
     setSettings() {}, discoveryState: { loading: false, loaded: false, data: { optionsByKind: {} } }
   }));
   assert.match(appendSelected, /Append New Note/);
   assert.match(appendSelected, /checked/);
+  assert.match(appendSelected, /internal note/);
+  assert.match(appendSelected, /ConnectWise technicians/);
+  assert.match(appendSelected, /Customer Portal visibility is not verified/);
   const routing = {
     TicketingProvider_connectwise_psa_ServiceBoardId: '10', TicketingProvider_connectwise_psa_InitialStatusId: '20',
     TicketingProvider_connectwise_psa_TicketTypeId: '30', TicketingProvider_connectwise_psa_TicketSubtypeId: '31',

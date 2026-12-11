@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 const PREFIX = 'TicketingProvider_connectwise_psa_';
 const fields = [
@@ -51,6 +51,16 @@ export function applySubtypeSelection(settings, subtypeId, associations) {
 }
 
 export default function ConnectWiseRoutingFields({ settings = {}, setSettings, discoveryState = {}, onRefresh }) {
+  const [statusesOpen, setStatusesOpen] = useState(false);
+  const statusesRef = useRef(null);
+  useEffect(() => {
+    if (!statusesOpen) return undefined;
+    const closeOutside = (event) => { if (!statusesRef.current?.contains(event.target)) setStatusesOpen(false); };
+    const closeEscape = (event) => { if (event.key === 'Escape') setStatusesOpen(false); };
+    document.addEventListener('mousedown', closeOutside);
+    document.addEventListener('keydown', closeEscape);
+    return () => { document.removeEventListener('mousedown', closeOutside); document.removeEventListener('keydown', closeEscape); };
+  }, [statusesOpen]);
   const data = discoveryState.data?.optionsByKind || {};
   const selectedBoard = valueOf(settings, 'ServiceBoardId');
   const selectedType = valueOf(settings, 'TicketTypeId');
@@ -94,11 +104,16 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
     return options;
   };
 
-  return <section aria-label="Ticket Configuration">
-    <h3>Ticket Configuration</h3>
+    const controlStyle = { width: '100%', height: 36, boxSizing: 'border-box', border: '1px solid #c9cdd3', borderRadius: 6, background: '#fff', padding: '0 10px', color: '#1f1f1f' };
+    const selectedStatuses = valueOf(settings, 'AdditionalClosedStatusIds').split(',').filter(Boolean);
+    const statusOptions = optionsFor(null, 'board-statuses');
+    const updateSetting = (key, value) => setSettings({ ...settings, [key]: value });
+    return <section aria-label="Ticket Configuration" className="action1-ticketing-routing-fields" style={{ display: 'grid', gap: 12 }}>
+    <style>{`@media (max-width: 680px) { .action1-ticketing-routing-row { grid-template-columns: minmax(0, 1fr) !important; gap: 6px !important; } .action1-ticketing-routing-behaviors { grid-template-columns: minmax(0, 1fr) !important; } }`}</style>
     {fields.map(([field, label, kind, required]) => {
       const parentRequired = (kind.startsWith('board-') && kind !== 'service-boards') || kind === 'type-subtype-item-associations';
-      const disabled = discoveryState.loading || (parentRequired && !selectedBoard) || (['board-subtypes', 'board-items'].includes(kind) && !selectedType);
+      const dependencyMissing = (parentRequired && !selectedBoard) || (['board-subtypes', 'board-items'].includes(kind) && !selectedType);
+      const disabled = discoveryState.loading || Boolean(discoveryState.error) || dependencyMissing || (discoveryState.loaded && !optionsFor(field, kind).length && !required);
       const options = optionsFor(field, kind);
       const current = valueOf(settings, field);
       const stale = current && !options.some((option) => String(option.id) === current);
@@ -110,24 +125,31 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
             onRefresh?.(next, { silent: true });
           }
             : (value) => setValue(field, value);
-      return <label key={field} style={{ display: 'grid', gap: '0.35rem', marginBottom: '0.75rem' }}>
-        <span>{label}{required ? ' *' : ''}</span>
-        <select aria-label={label} required={required} disabled={disabled} value={current} onChange={(event) => onChange(event.target.value)}>
-          <option value="">{required ? `Select ${label.toLowerCase()}` : 'Optional'}</option>
+      const emptyOptional = !required && discoveryState.loaded && !discoveryState.error && !dependencyMissing && !options.length;
+      return <div key={field} className="action1-ticketing-routing-row" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 420px) minmax(0, 1fr)', alignItems: 'center', gap: 16 }}>
+        <label htmlFor={`cw-${field}`}>{label}{required ? ' *' : ''}</label>
+        <select id={`cw-${field}`} aria-label={label} required={required} disabled={disabled} value={current} onChange={(event) => onChange(event.target.value)} style={{ ...controlStyle, background: disabled ? '#f5f5f5' : '#fff', color: disabled ? '#888' : '#1f1f1f' }}>
+          <option value="">{required ? `Select ${label.toLowerCase()}` : discoveryState.error ? 'Unavailable' : emptyOptional ? 'No options returned' : 'Optional'}</option>
           {stale ? <option value={current} disabled>{current} (unavailable — choose another)</option> : null}
           {options.map((option) => <option key={option.id} value={option.id} disabled={option.metadata?.inactive === true}>{option.label}</option>)}
         </select>
-        {!disabled && !discoveryState.error && discoveryState.loaded && !options.length ? <small>No available options were returned.</small> : null}
-      </label>;
+        {emptyOptional && <small style={{ color: '#595959' }}>No options returned</small>}
+      </div>;
     })}
-    <label style={{ display: 'grid', gap: '0.35rem', marginBottom: '0.75rem' }}>
-      <span>Additional Closed/Resolved Statuses</span>
-      <select aria-label="Additional Closed/Resolved Statuses" multiple size={4} disabled={!selectedBoard || discoveryState.loading} value={valueOf(settings, 'AdditionalClosedStatusIds').split(',').filter(Boolean)} onChange={(event) => setValue('AdditionalClosedStatusIds', [...event.target.selectedOptions].map((option) => option.value).join(','))}>
-        {optionsFor(null, 'board-statuses').map((option) => <option key={option.id} value={option.id} disabled={option.metadata?.inactive === true && !valueOf(settings, 'AdditionalClosedStatusIds').split(',').includes(String(option.id))}>{option.label}</option>)}
-      </select>
-    </label>
-    <fieldset style={{ border: 0, padding: 0, margin: '0.75rem 0' }}>
-      <legend>Ticket Content Update Mode</legend>
+    <div className="action1-ticketing-routing-row" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 420px) minmax(0, 1fr)', alignItems: 'start', gap: 16 }}>
+      <label htmlFor="cw-closed-status-trigger">Additional closed statuses</label>
+      <div ref={statusesRef} style={{ position: 'relative' }}>
+        <button id="cw-closed-status-trigger" type="button" aria-label="Additional closed statuses" aria-haspopup="listbox" aria-expanded={statusesOpen} disabled={!selectedBoard || discoveryState.loading} onClick={() => setStatusesOpen((open) => !open)} style={{ ...controlStyle, textAlign: 'left', cursor: 'pointer', background: selectedBoard && !discoveryState.loading ? '#fff' : '#f5f5f5' }}>
+          {selectedStatuses.length ? statusOptions.filter((option) => selectedStatuses.includes(String(option.id))).map((option) => option.label).join(', ') || selectedStatuses.join(', ') : 'None selected'} <span aria-hidden="true" style={{ float: 'right' }}>⌄</span>
+        </button>
+        {statusesOpen && <div role="listbox" aria-label="Additional closed statuses" aria-multiselectable="true" style={{ position: 'absolute', zIndex: 20, top: 'calc(100% + 4px)', left: 0, right: 0, maxHeight: 220, overflowY: 'auto', background: '#fff', border: '1px solid #c9cdd3', borderRadius: 6, boxShadow: '0 8px 20px #0002', padding: 6 }}>
+          {statusOptions.map((option) => { const checked = selectedStatuses.includes(String(option.id)); return <label key={option.id} role="option" aria-selected={checked} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 4px' }}><input type="checkbox" checked={checked} disabled={option.metadata?.inactive === true && !checked} onChange={(event) => { const next = new Set(selectedStatuses); if (event.target.checked) next.add(String(option.id)); else next.delete(String(option.id)); updateSetting(`${PREFIX}AdditionalClosedStatusIds`, [...next].join(',')); }} />{option.label}</label>; })}
+        </div>}
+      </div>
+    </div>
+    <div className="action1-ticketing-routing-behaviors" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, marginTop: 8 }}>
+    <fieldset style={{ border: '1px solid #dcdcdc', borderRadius: 8, padding: 16, margin: 0, minWidth: 0 }}>
+      <legend style={{ fontWeight: 700, padding: '0 4px' }}>Ticket content update mode</legend>
       {[
         ['replace-original-description', 'Replace Original Description'],
         ['append-new-note', 'Append New Note']
@@ -141,10 +163,15 @@ export default function ConnectWiseRoutingFields({ settings = {}, setSettings, d
         />
         {label}
       </label>)}
-      <small>Append New Note adds an Internal Note visible to ConnectWise technicians. Customer Portal visibility is not verified.</small>
+      <small style={{ display: 'block', marginTop: 8, color: '#595959' }}>{valueOf(settings, 'TicketContentUpdateMode') === 'append-new-note' ? 'Adds an internal note visible to ConnectWise technicians. Customer Portal visibility is not verified.' : 'The ticket description is updated with the latest signal details.'}</small>
     </fieldset>
+    <fieldset style={{ border: '1px solid #dcdcdc', borderRadius: 8, padding: 16, margin: 0, minWidth: 0 }}>
+      <legend style={{ fontWeight: 700, padding: '0 4px' }}>Existing open ticket behavior</legend>
+      {['update_existing_open', 'skip_existing_open'].map((value) => <label key={value} style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}><input type="radio" name="cfg-open-behavior" value={value} checked={(settings.TicketingExistingOpenTicketBehavior || 'update_existing_open') === value} onChange={() => updateSetting('TicketingExistingOpenTicketBehavior', value)} />{value === 'update_existing_open' ? 'Update existing open tickets' : 'Skip updating existing open tickets'}</label>)}
+      <small style={{ display: 'block', marginTop: 8, color: '#595959' }}>{(settings.TicketingExistingOpenTicketBehavior || 'update_existing_open') === 'update_existing_open' ? 'Keep linked open tickets current when the Action1 signal details change.' : 'Create tickets initially, but do not modify linked open tickets after creation.'}</small>
+    </fieldset>
+    </div>
     {discoveryState.error ? <p role="alert">{discoveryState.error}</p> : null}
     {discoveryState.loading ? <p role="status">Loading ConnectWise options…</p> : null}
-    <button className="btn-secondary" type="button" onClick={() => onRefresh?.(settings)} disabled={discoveryState.loading}>Refresh Ticket Configuration</button>
   </section>;
 }
