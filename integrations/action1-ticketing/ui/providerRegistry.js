@@ -30,6 +30,8 @@ const CONNECTWISE_ROUTING_SETTING_KEYS = Object.freeze([
 const CONNECTWISE = Object.freeze({
   providerId: INITIAL_PROVIDER_ID,
   label: 'ConnectWise PSA',
+  connectionTitle: 'ConnectWise PSA API',
+  connectionDescription: 'Enter the API credentials required to connect to ConnectWise PSA.',
   contractMajor: 1,
   available: true,
   configured: false,

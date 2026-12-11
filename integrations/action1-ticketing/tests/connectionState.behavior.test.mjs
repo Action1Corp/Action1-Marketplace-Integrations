@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { buildConnectionPayload, hasSavedConnection, resolveConnectionMode, shouldShowUnavailableProvider } from '../ui/connectionState.mjs';
+import { buildConnectionPayload, hasSavedConnection, hasUnsavedConnectionChanges, resolveConnectionMode, saveConnectionSettings, shouldShowUnavailableProvider } from '../ui/connectionState.mjs';
 const require = createRequire(import.meta.url);
 const { actions } = require('../actions.js');
 
@@ -35,6 +35,27 @@ const payload = buildConnectionPayload({ ...saved, TicketingProvider_connectwise
 assert.equal(payload.TicketingProvider_connectwise_psa_CustomServer, saved[keys[1]]);
 assert.equal(payload._secretModes[keys[4]], 'stored');
 assert.equal('TicketingProvider_connectwise_psa_ServiceBoardId' in payload, false);
+
+const connectionProvider = { providerId: 'connectwise-psa', connectionSettingKeys: keys };
+const changeOptions = { provider: connectionProvider, connectionSettingKeys: keys, sensitiveSettingKeys: new Set([keys[4]]), customServerKey: keys[1] };
+assert.equal(hasUnsavedConnectionChanges({ settings: saved, savedSettings: saved, ...changeOptions }), false, 'unchanged saved connection starts clean');
+assert.equal(hasUnsavedConnectionChanges({ settings: { ...saved, [keys[2]]: 'different-company' }, savedSettings: saved, ...changeOptions }), true, 'meaningful field edits enable Save');
+assert.equal(hasUnsavedConnectionChanges({ settings: saved, savedSettings: saved, ...changeOptions }), false, 'restoring original values disables Save');
+assert.equal(hasUnsavedConnectionChanges({ settings: { ...saved, [keys[1]]: 'api-staging.connectwisedev.com' }, savedSettings: saved, ...changeOptions }), false, 'equivalent Custom Server origins remain clean');
+const noCustomSaved = { ...saved, [keys[0]]: 'NA' };
+assert.equal(hasUnsavedConnectionChanges({ settings: { ...noCustomSaved, [keys[1]]: 'inactive-custom-value' }, savedSettings: noCustomSaved, ...changeOptions }), false, 'inactive Custom Server values do not enable Save');
+assert.equal(hasUnsavedConnectionChanges({ settings: { ...saved, [keys[4]]: 'synthetic-private-key-replacement' }, savedSettings: saved, ...changeOptions }), true, 'private key replacement enables Save without comparing or rendering the secret');
+
+let saveRequest;
+const saveResult = await saveConnectionSettings(async (url, options) => {
+  saveRequest = { url, options };
+  return { ok: true, async json() { return { ok: true }; } };
+}, { _integration: 'action1-ticketing', [keys[2]]: 'company-test-only' });
+assert.equal(saveRequest.url, '/api/settings');
+assert.equal(saveRequest.options.method, 'POST');
+assert.deepEqual(JSON.parse(saveRequest.options.body), { _integration: 'action1-ticketing', [keys[2]]: 'company-test-only' });
+assert.deepEqual(saveResult, { ok: true });
+await assert.rejects(saveConnectionSettings(async () => ({ ok: false, async json() { return { message: 'settings rejected' }; } }), {}), /settings rejected/, 'failed persistence rejects so callers retain dirty state');
 
 const probePaths = [];
 const writes = [];

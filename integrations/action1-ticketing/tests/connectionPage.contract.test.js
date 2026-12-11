@@ -23,11 +23,14 @@ function run() {
 
   const connection = read('Connection.jsx');
   const fields = fs.readFileSync(path.join(__dirname, '..', 'ui', 'providers', 'ConnectWiseConnectionFields.jsx'), 'utf8');
+  const providerRegistry = read('providerRegistry.js');
   for (const text of [
     'Connection',
-    'Configure the connection to the ticketing system where Action1 creates and updates tickets.',
-    'Ticketing System',
-    'Select a ticketing system and configure its API connection.',
+    'Select a ticketing system and configure the connection used to create and manage tickets from Action1.',
+    'Ticketing system',
+    'Choose a ticketing system to configure its connection settings.',
+    'ConnectWise PSA API',
+    'Enter the API credentials required to connect to ConnectWise PSA.',
     'API Region / Server',
     'Custom HTTPS Server',
     'PSA Company ID',
@@ -40,7 +43,7 @@ function run() {
     'Save Settings',
     '/api/settings',
     '/actions/validate-configuration'
-  ]) assert(connection.includes(text) || fields.includes(text), `Connection page should include ${text}`);
+  ]) assert(connection.includes(text) || fields.includes(text) || providerRegistry.includes(text), `Connection page should include ${text}`);
   for (const forbidden of ['save-provider-settings', 'Cancel', 'Connected · editing', 'Change Settings']) {
     assert(!connection.includes(forbidden), `Connection.jsx should not include ${forbidden}`);
   }
@@ -48,6 +51,13 @@ function run() {
   assert.match(connection, /setSaving/);
   assert.match(connection, /setValidationResult/);
   assert.match(connection, /setSaveMessage/);
+  assert.match(connection, /hasUnsavedConnectionChanges/);
+  assert.match(connection, /disabled=\{saving \|\| !hasUnsavedChanges\}/);
+  assert.match(connection, /provider\.connectionTitle \|\| `\$\{provider\.label\} API`/);
+  assert.match(connection, /provider\.connectionDescription \|\| `Enter the API credentials required to connect to \$\{provider\.label\}\.`/);
+  assert.match(connection, /pointerEvents: 'none'/, 'provider icon must not intercept selector input');
+  assert.match(fields, /gridTemplateColumns: 'repeat\(2, minmax\(0, 1fr\)\)'/);
+  assert.match(connection, /maxWidth: 880/);
   assert.match(connection, /storedSecrets\[key\].*!String\(testSettings\[key\] \|\| ''\)\.trim\(\)/, 'Test Connection should fall back to the stored secret if a replacement is left blank');
   assert.match(connection, /buildConnectionPayload\(testSettings/, 'Test Connection should use the provider validation payload builder');
 

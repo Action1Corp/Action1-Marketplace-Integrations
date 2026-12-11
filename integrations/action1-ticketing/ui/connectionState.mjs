@@ -1,3 +1,7 @@
+import { normalizeCustomServerInput } from './settingsSavePayload.mjs';
+
+const SECRET_MASK = '***';
+
 export function hasSavedConnection({ providerId, provider, savedSettings = {}, storedSecrets = {} } = {}) {
   if (!provider || provider.providerId !== providerId || provider.available !== true || provider.contractMajor !== 1) return false;
   const keys = provider.connectionSettingKeys || [];
@@ -7,6 +11,44 @@ export function hasSavedConnection({ providerId, provider, savedSettings = {}, s
   if (customServerKey && String(savedSettings.TicketingProvider_connectwise_psa_ApiRegion || '') === 'CUSTOM'
     && !String(savedSettings[customServerKey] || '').trim() && !storedSecrets[customServerKey]) return false;
   return true;
+}
+
+export function hasUnsavedConnectionChanges({ settings = {}, savedSettings = {}, provider, sensitiveSettingKeys = new Set(), customServerKey } = {}) {
+  if (!provider?.connectionSettingKeys?.length) return false;
+  const keys = provider.connectionSettingKeys;
+  for (const key of keys) {
+    if (!(sensitiveSettingKeys.has(key) || key.endsWith('_PrivateApiKey'))) continue;
+    const current = String(settings[key] ?? '');
+    const saved = String(savedSettings[key] ?? '');
+    if (current !== saved && current !== SECRET_MASK && current.trim()) return true;
+  }
+
+  const canonicalValue = (source, key) => {
+    const raw = source[key] == null ? '' : String(source[key]);
+    if (key === customServerKey && String(source.TicketingProvider_connectwise_psa_ApiRegion || '') === 'CUSTOM' && raw.trim()) {
+      try { return normalizeCustomServerInput(raw); } catch { return raw.trim(); }
+    }
+    return raw;
+  };
+  const currentCustomActive = !customServerKey || String(settings.TicketingProvider_connectwise_psa_ApiRegion || '') === 'CUSTOM';
+  const savedCustomActive = !customServerKey || String(savedSettings.TicketingProvider_connectwise_psa_ApiRegion || '') === 'CUSTOM';
+  for (const key of keys) {
+    if (sensitiveSettingKeys.has(key) || key.endsWith('_PrivateApiKey')) continue;
+    if (key === customServerKey && !currentCustomActive && !savedCustomActive) continue;
+    if (canonicalValue(settings, key) !== canonicalValue(savedSettings, key)) return true;
+  }
+  return false;
+}
+
+export async function saveConnectionSettings(fetcher, payload) {
+  const response = await fetcher('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.ok === false) throw new Error(result.message || 'Unable to save connection settings.');
+  return result;
 }
 
 export function resolveConnectionMode({ hasSavedConnection: saved, expanded } = {}) {
