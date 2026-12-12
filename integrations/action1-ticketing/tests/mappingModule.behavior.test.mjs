@@ -1086,7 +1086,7 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     assert.match(syncHtml, /LAST COMPLETED RUN/, 'the last run label should use the compact uppercase hierarchy');
     assert.doesNotMatch(syncHtml, />Totals<\/h3>/, 'the four-column totals panel should not have a duplicate heading');
     assert.match(syncHtml, /action1-ticketing-sync-ghost-button[\s\S]*Refresh scheduler status/, 'scheduler refresh should use the same compact ghost action');
-    assert.match(syncHtml, /<span>Provider A<\/span>/, 'rendered Sync page should preserve the recorded latest-run provider separately from active settings');
+    assert.doesNotMatch(syncHtml, /Provider:/, 'rendered Sync page should not repeat provider attribution in Last Completed Run');
     assert.match(syncHtml, /Scheduled runs use the ticketing system active when the run starts\./);
     assert.match(syncHtml, /Created[\s\S]*2/);
     assert.match(syncHtml, /Updated[\s\S]*1/);
@@ -1196,7 +1196,7 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     assert.match(historyHtml, /<td[^>]*>[^<]*<\/td><td[^>]*>Provider A<\/td>/, 'provider should occupy the dedicated cell after the timestamp cell');
     assert.match(historyHtml, /class="action1-ticketing-history-refresh"[\s\S]*height:34px[\s\S]*Refresh/);
     assert.match(historyHtml, /color:#9a9a9a[^>]*>0<\/td>/, 'zero counters should use muted text');
-    assert.match(historyHtml, /font-weight:700[^>]*>2<\/td>/, 'nonzero counters should use stronger emphasis');
+    assert.match(historyHtml, /color:#1f1f1f[^>]*font-weight:400[^>]*>2<\/td>/, 'nonzero counters should use normal-weight primary text');
     assert.match(historyHtml, /Refresh/);
     assert.match(historyHtml, /2[\s\S]*1[\s\S]*3[\s\S]*0/);
   } finally {

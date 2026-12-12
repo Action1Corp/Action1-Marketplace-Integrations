@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { buildHistoryRows } from '../historyViewModel.mjs';
 import { INITIAL_PROVIDER_ID, resolveUiProvider } from './providerRegistry.js';
 import { deriveSyncCurrentStatus, isRunNowDisabled, isSchedulerDraftDirty } from './syncUiState.mjs';
 
@@ -531,9 +530,6 @@ function Sync({ integration }) {
   const lastFinishedRun = syncRows.find((row) => normalizeRunStatus(row?.status) !== 'Running') || null;
   const currentStatus = deriveSyncCurrentStatus({ historyLoaded, latestRun });
   const runTotals = extractTotals(lastFinishedRun?.details);
-  const latestRunProvider = lastFinishedRun
-    ? buildHistoryRows([lastFinishedRun])[0]?.providerLabel || 'Provider not recorded'
-    : 'Provider not recorded';
   const scheduleStatusText = savedSchedule.label;
   const supportsSync = meta?.operations?.sync !== false;
   const schedulerDraftDirty = isSchedulerDraftDirty({ draft: schedulerDraft, saved: savedSchedule, savedTimezone: savedScheduleTimezone });
@@ -772,10 +768,6 @@ function Sync({ integration }) {
               <div style={styles.keyValueRow}>
                 <span style={styles.keyLabel}>Result:</span>
                 <span style={{ ...styles.pill, ...resultTone }}>{resultStatus}</span>
-              </div>
-              <div style={styles.keyValueRow}>
-                <span style={styles.keyLabel}>Provider:</span>
-                <span>{latestRunProvider}</span>
               </div>
             </div>
             <div className="action1-ticketing-sync-totals-panel" style={styles.totalsPanel}>

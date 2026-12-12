@@ -242,10 +242,9 @@ function History({ integration }) {
                     <td style={styles.tableCell}>
                       <span style={{ ...styles.resultText, ...resultTone(row.result) }}>{row.result}</span>
                     </td>
-                    {['created', 'updated', 'skipped', 'failed'].map((metric, index) => {
+                    {['created', 'updated', 'skipped', 'failed'].map((metric) => {
                       const count = Number(row[metric] || 0);
-                      const color = metric === 'failed' && count > 0 ? '#b3261e' : count === 0 ? '#9a9a9a' : '#1f1f1f';
-                      return <td key={metric} style={{ ...styles.tableCell, ...styles.numericCell, ...(index === 3 ? styles.finalCell : {}), color, fontWeight: count > 0 ? 700 : 400 }}>{count.toLocaleString()}</td>;
+                      return <td key={metric} style={{ ...styles.tableCell, ...styles.numericCell, ...(metric === 'failed' ? styles.finalCell : {}), color: count === 0 ? '#9a9a9a' : '#1f1f1f', fontWeight: 400 }}>{count.toLocaleString()}</td>;
                     })}
                   </tr>
                 ))}

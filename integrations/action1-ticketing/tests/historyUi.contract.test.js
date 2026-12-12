@@ -36,7 +36,8 @@ async function run() {
   assert(historySource.includes('Skipped'), 'History.jsx should render the Skipped column');
   assert(historySource.includes('Failed'), 'History.jsx should render the Failed column');
   assert(historySource.includes("count === 0 ? '#9a9a9a'"), 'zero counters should be muted');
-  assert(historySource.includes('fontWeight: count > 0 ? 700 : 400'), 'nonzero counters should be emphasized');
+  assert(historySource.includes('fontWeight: 400'), 'all history counters should use normal font weight');
+  assert(historySource.includes("color: count === 0 ? '#9a9a9a' : '#1f1f1f'"), 'only zero counters should use muted color');
   assert(historySource.includes('height: 44'), 'History rows should use the approved compact 44px height');
   assert(historySource.includes('fontSize: 12'), 'History column headers should use compact uppercase typography');
   assert(historySource.includes('No Action1 Ticketing runs have been recorded yet.'), 'History.jsx should render a Action1 Ticketing-specific empty state');
