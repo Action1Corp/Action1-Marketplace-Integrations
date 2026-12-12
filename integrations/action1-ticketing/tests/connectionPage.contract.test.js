@@ -44,7 +44,7 @@ function run() {
     '/api/settings',
     '/actions/validate-configuration'
   ]) assert(connection.includes(text) || fields.includes(text) || providerRegistry.includes(text), `Connection page should include ${text}`);
-  for (const forbidden of ['save-provider-settings', 'Cancel', 'Connected · editing', 'Change Settings']) {
+  for (const forbidden of ['save-provider-settings', 'Connected · editing', 'Change Settings']) {
     assert(!connection.includes(forbidden), `Connection.jsx should not include ${forbidden}`);
   }
   assert.match(connection, /setValidating/);
@@ -52,7 +52,16 @@ function run() {
   assert.match(connection, /setValidationResult/);
   assert.match(connection, /setSaveMessage/);
   assert.match(connection, /hasUnsavedConnectionChanges/);
+  assert.match(connection, /cancelConnectionSecretReplacement/);
+  assert.match(connection, /onCancelReplace=/);
+  assert.match(connection, /setReplacePrivateKey\(false\)/);
   assert.match(connection, /disabled=\{saving \|\| !hasUnsavedChanges\}/);
+  assert.match(connection, /<footer className="action1-ticketing-connection-footer"[^>]*flexWrap: 'nowrap'/, 'footer should remain a single aligned desktop row');
+  assert.match(connection, /action1-ticketing-connection-footer-group action1-ticketing-connection-save-group/);
+  assert.match(connection, /footerFeedback\.showUnsavedChanges/);
+  assert.match(connection, /footerFeedback\.saveMessage/);
+  assert.match(connection, /@media \(max-width: 900px\).*action1-ticketing-connection-footer-group/s, 'narrow layouts should give each action group an intentional row');
+  assert.match(connection, /footerFeedback\.saveMessage[\s\S]*?<button className="btn-primary" type="submit"/, 'save feedback should sit before the right-aligned Save button');
   assert.match(connection, /provider\.connectionTitle \|\| `\$\{provider\.label\} API`/);
   assert.match(connection, /provider\.connectionDescription \|\| `Enter the API credentials required to connect to \$\{provider\.label\}\.`/);
   assert.match(connection, /pointerEvents: 'none'/, 'provider icon must not intercept selector input');

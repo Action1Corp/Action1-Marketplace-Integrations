@@ -3,13 +3,13 @@ import React from 'react';
 const PREFIX = 'TicketingProvider_connectwise_psa_';
 const SECRET_MASK = '***';
 
-function ConnectWiseConnectionFields({ settings = {}, setSettings, storedSecrets = {}, editing = false, replacePrivateKey = false, onReplaceKey }) {
+function ConnectWiseConnectionFields({ settings = {}, setSettings, storedSecrets = {}, editing = false, replacePrivateKey = false, onReplaceKey, onCancelReplace }) {
   const value = (field) => String(settings[`${PREFIX}${field}`] ?? '');
   const update = (field, nextValue) => setSettings((current) => ({ ...current, [`${PREFIX}${field}`]: nextValue }));
   const region = value('ApiRegion');
   const common = { width: '100%', height: 40, boxSizing: 'border-box', padding: '0 10px', border: '1px solid #c9cdd3', borderRadius: 6, background: '#fff', color: '#1f1f1f', fontSize: 14 };
   const fieldStyle = { display: 'grid', gap: 6, alignContent: 'start', minWidth: 0, color: '#1f1f1f', fontSize: 13, fontWeight: 400 };
-  const field = (label, control, style = {}) => <label className={style.gridColumn ? 'action1-ticketing-private-key-field' : undefined} style={{ ...fieldStyle, ...style }}><span>{label} <span style={{ color: '#595959' }} aria-hidden="true">*</span></span>{control}</label>;
+  const field = (label, control, style = {}) => <div className={style.gridColumn ? 'action1-ticketing-private-key-field' : undefined} style={{ ...fieldStyle, ...style }}><span>{label} <span style={{ color: '#595959' }} aria-hidden="true">*</span></span>{control}</div>;
   const privateKey = `${PREFIX}PrivateApiKey`;
   const hasStoredPrivateKey = Boolean(storedSecrets[privateKey]) || value('PrivateApiKey') === SECRET_MASK;
   const regionControl = <select aria-label="API Region / Server" required value={region} onChange={(event) => update('ApiRegion', event.target.value)} style={common}>
@@ -23,7 +23,12 @@ function ConnectWiseConnectionFields({ settings = {}, setSettings, storedSecrets
       <span style={{ color: '#526173' }}>⌑&nbsp; Saved and hidden</span>
       <button type="button" onClick={onReplaceKey} style={{ border: 0, background: 'transparent', color: '#0645AD', fontWeight: 700, cursor: 'pointer' }}>Replace key</button>
     </div>
-    : <input aria-label="Private API Key" type="password" autoComplete="new-password" required={!hasStoredPrivateKey} value={value('PrivateApiKey') === SECRET_MASK ? '' : value('PrivateApiKey')} onChange={(event) => update('PrivateApiKey', event.target.value)} style={common} />;
+    : editing && hasStoredPrivateKey && replacePrivateKey
+      ? <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <input aria-label="Private API Key" type="password" autoComplete="new-password" required={!hasStoredPrivateKey} value={value('PrivateApiKey') === SECRET_MASK ? '' : value('PrivateApiKey')} onChange={(event) => update('PrivateApiKey', event.target.value)} style={{ ...common, flex: '1 1 auto', minWidth: 0 }} />
+        <button type="button" onClick={onCancelReplace} style={{ minHeight: 40, padding: '0 12px', border: '1px solid #c9cdd3', borderRadius: 6, background: '#fff', color: '#0b3a8f', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+      </div>
+      : <input aria-label="Private API Key" type="password" autoComplete="new-password" required={!hasStoredPrivateKey} value={value('PrivateApiKey') === SECRET_MASK ? '' : value('PrivateApiKey')} onChange={(event) => update('PrivateApiKey', event.target.value)} style={common} />;
   return <div style={{ display: 'grid', gap: 12, marginTop: 18 }}>
     <style>{`@media (max-width: 900px) { .action1-ticketing-connection-fields-grid { grid-template-columns: minmax(0, 1fr) !important; } .action1-ticketing-private-key-field { grid-column: auto !important; } }`}</style>
     <div className="action1-ticketing-connection-fields-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '18px 20px' }}>

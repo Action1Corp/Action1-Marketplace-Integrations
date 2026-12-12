@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { UI_PROVIDER_REGISTRY, listSelectableProviders } from './providerRegistry';
-import { buildConnectionPayload, hasUnsavedConnectionChanges, saveConnectionSettings } from './connectionState.mjs';
+import { buildConnectionPayload, cancelConnectionSecretReplacement, hasUnsavedConnectionChanges, resolveConnectionFooterFeedback, saveConnectionSettings } from './connectionState.mjs';
 import { buildConnectionSettingsPayload } from './settingsSavePayload.mjs';
 
 const MASK = '***';
@@ -92,6 +92,7 @@ function Connection({ integration }) {
     sensitiveSettingKeys: secretKeys,
     customServerKey: 'TicketingProvider_connectwise_psa_CustomServer'
   });
+  const footerFeedback = resolveConnectionFooterFeedback({ saveMessage, hasUnsavedChanges });
   return <div style={page}>
     <header style={{ display: 'grid', gap: 6 }}><h1 className="page-title" style={title}>Connection</h1><p style={description}>Select a ticketing system and configure the connection used to create and manage tickets from Action1.</p></header>
     <form onSubmit={save} style={{ minWidth: 0 }}>
@@ -116,17 +117,29 @@ function Connection({ integration }) {
             <h2 style={headerTitle}>{provider.connectionTitle || `${provider.label} API`}</h2>
             <p style={headerDescription}>{provider.connectionDescription || `Enter the API credentials required to connect to ${provider.label}.`}</p>
           </div>
-          <ConnectionFields settings={settings} setSettings={setSettings} storedSecrets={storedSecrets} editing replacePrivateKey={replacePrivateKey} onReplaceKey={() => { setReplacePrivateKey(true); setSettings((current) => ({ ...current, [key]: '' })); }} />
+          <ConnectionFields
+            settings={settings}
+            setSettings={setSettings}
+            storedSecrets={storedSecrets}
+            editing
+            replacePrivateKey={replacePrivateKey}
+            onReplaceKey={() => { setReplacePrivateKey(true); setSettings((current) => ({ ...current, [key]: '' })); }}
+            onCancelReplace={() => {
+              setReplacePrivateKey(false);
+              setSettings((current) => cancelConnectionSecretReplacement(current, key, Boolean(storedSecrets[key])));
+            }}
+          />
         </div>
-        <footer style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: '14px 24px', borderTop: '1px solid #ececec', background: '#fafafa' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <style>{`@media (max-width: 900px) { .action1-ticketing-connection-footer { flex-wrap: wrap !important; } .action1-ticketing-connection-footer-group { flex-basis: 100%; } .action1-ticketing-connection-save-group { justify-content: flex-end; } }`}</style>
+        <footer className="action1-ticketing-connection-footer" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'nowrap', padding: '14px 24px', borderTop: '1px solid #ececec', background: '#fafafa' }}>
+          <div className="action1-ticketing-connection-footer-group" style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
             <button className="btn-secondary" type="button" onClick={testConnection} disabled={validating}>{validating ? 'Testing connection...' : 'Test Connection'}</button>
             {validationResult && <p role="status" style={{ margin: 0, color: validationResult.ok === false ? '#B42318' : '#15803D', fontSize: 13 }}>{validationResult.message || (validationResult.ok ? 'Connection test succeeded.' : 'Connection test failed.')}</p>}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
-            {hasUnsavedChanges && <span style={{ color: '#595959', fontSize: 13 }}>Unsaved changes</span>}
+          <div className="action1-ticketing-connection-footer-group action1-ticketing-connection-save-group" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, minWidth: 0 }}>
+            {footerFeedback.showUnsavedChanges && <span style={{ color: '#595959', fontSize: 13 }}>Unsaved changes</span>}
+            {footerFeedback.saveMessage && <p role="status" style={{ margin: 0, color: footerFeedback.isError ? '#B42318' : '#15803D', fontSize: 13 }}>{footerFeedback.saveMessage}</p>}
             <button className="btn-primary" type="submit" disabled={saving || !hasUnsavedChanges}>{saving ? 'Saving...' : 'Save Settings'}</button>
-            {saveMessage && <p role="status" style={{ flexBasis: '100%', margin: 0, color: /unable|invalid|enter/i.test(saveMessage) ? '#B42318' : '#15803D', fontSize: 13 }}>{saveMessage}</p>}
           </div>
         </footer>
       </section>

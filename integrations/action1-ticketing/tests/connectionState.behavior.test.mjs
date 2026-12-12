@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { buildConnectionPayload, hasSavedConnection, hasUnsavedConnectionChanges, resolveConnectionMode, saveConnectionSettings, shouldShowUnavailableProvider } from '../ui/connectionState.mjs';
+import { buildConnectionPayload, cancelConnectionSecretReplacement, hasSavedConnection, hasUnsavedConnectionChanges, resolveConnectionMode, resolveConnectionFooterFeedback, saveConnectionSettings, shouldShowUnavailableProvider } from '../ui/connectionState.mjs';
 const require = createRequire(import.meta.url);
 const { actions } = require('../actions.js');
 
@@ -45,6 +45,22 @@ assert.equal(hasUnsavedConnectionChanges({ settings: { ...saved, [keys[1]]: 'api
 const noCustomSaved = { ...saved, [keys[0]]: 'NA' };
 assert.equal(hasUnsavedConnectionChanges({ settings: { ...noCustomSaved, [keys[1]]: 'inactive-custom-value' }, savedSettings: noCustomSaved, ...changeOptions }), false, 'inactive Custom Server values do not enable Save');
 assert.equal(hasUnsavedConnectionChanges({ settings: { ...saved, [keys[4]]: 'synthetic-private-key-replacement' }, savedSettings: saved, ...changeOptions }), true, 'private key replacement enables Save without comparing or rendering the secret');
+const replacementDraft = { ...saved, [keys[4]]: 'synthetic-private-key-replacement' };
+const cancelledReplacement = cancelConnectionSecretReplacement(replacementDraft, keys[4], true);
+assert.equal(cancelledReplacement[keys[4]], '***', 'Cancel restores only the mask marker for an existing stored key');
+assert.equal(saved[keys[4]], '***', 'Cancel does not mutate the saved settings snapshot');
+assert.equal(hasUnsavedConnectionChanges({ settings: cancelledReplacement, savedSettings: saved, ...changeOptions }), false, 'canceling replacement restores the prior clean dirty state');
+const unrelatedDirtyDraft = { ...replacementDraft, [keys[2]]: 'different-company' };
+const cancelledDirtyReplacement = cancelConnectionSecretReplacement(unrelatedDirtyDraft, keys[4], true);
+assert.equal(hasUnsavedConnectionChanges({ settings: cancelledDirtyReplacement, savedSettings: saved, ...changeOptions }), true, 'canceling replacement preserves unrelated dirty edits');
+assert.equal(buildConnectionPayload(replacementDraft, keys, new Set([keys[4]]))[keys[4]], 'synthetic-private-key-replacement', 'explicit replacement remains included in the Save payload');
+assert.deepEqual(cancelConnectionSecretReplacement(replacementDraft, keys[4], false), replacementDraft, 'Cancel leaves a non-stored key value alone');
+assert.deepEqual(resolveConnectionFooterFeedback({ hasUnsavedChanges: false }), { showUnsavedChanges: false, saveMessage: '', isError: false }, 'clean footer has no save feedback');
+assert.deepEqual(resolveConnectionFooterFeedback({ hasUnsavedChanges: true }), { showUnsavedChanges: true, saveMessage: '', isError: false }, 'dirty footer shows the unsaved indicator');
+assert.deepEqual(resolveConnectionFooterFeedback({ saveMessage: 'Connection settings saved successfully.', hasUnsavedChanges: false }), { showUnsavedChanges: false, saveMessage: 'Connection settings saved successfully.', isError: false }, 'successful save feedback appears when clean');
+assert.deepEqual(resolveConnectionFooterFeedback({ saveMessage: 'Connection settings saved successfully.', hasUnsavedChanges: true }), { showUnsavedChanges: true, saveMessage: '', isError: false }, 'a later edit hides stale save success and shows unsaved state');
+assert.deepEqual(resolveConnectionFooterFeedback({ saveMessage: 'Unable to save connection settings.', hasUnsavedChanges: true }), { showUnsavedChanges: false, saveMessage: 'Unable to save connection settings.', isError: true }, 'save failure remains visible without duplicating dirty feedback');
+assert.equal(resolveConnectionFooterFeedback({ saveMessage: 'Marketplace rejected this save.', hasUnsavedChanges: true }).isError, true, 'server errors without an expected keyword still receive error presentation');
 
 let saveRequest;
 const saveResult = await saveConnectionSettings(async (url, options) => {

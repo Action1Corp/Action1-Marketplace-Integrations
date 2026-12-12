@@ -40,6 +40,11 @@ export function hasUnsavedConnectionChanges({ settings = {}, savedSettings = {},
   return false;
 }
 
+export function cancelConnectionSecretReplacement(settings = {}, key, hasStoredSecret = false) {
+  if (!hasStoredSecret || !key) return settings;
+  return { ...settings, [key]: SECRET_MASK };
+}
+
 export async function saveConnectionSettings(fetcher, payload) {
   const response = await fetcher('/api/settings', {
     method: 'POST',
@@ -49,6 +54,16 @@ export async function saveConnectionSettings(fetcher, payload) {
   const result = await response.json().catch(() => ({}));
   if (!response.ok || result.ok === false) throw new Error(result.message || 'Unable to save connection settings.');
   return result;
+}
+
+export function resolveConnectionFooterFeedback({ saveMessage = '', hasUnsavedChanges = false } = {}) {
+  const message = String(saveMessage || '');
+  const isError = Boolean(message && message !== 'Connection settings saved successfully.');
+  if (isError) {
+    return { showUnsavedChanges: false, saveMessage: message, isError: true };
+  }
+  if (message && !hasUnsavedChanges) return { showUnsavedChanges: false, saveMessage: message, isError: false };
+  return { showUnsavedChanges: Boolean(hasUnsavedChanges), saveMessage: '', isError: false };
 }
 
 export function resolveConnectionMode({ hasSavedConnection: saved, expanded } = {}) {
