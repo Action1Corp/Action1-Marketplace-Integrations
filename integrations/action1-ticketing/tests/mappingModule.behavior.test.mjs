@@ -1032,7 +1032,7 @@ async function testActualBackendIdentityGuardProviderIsolationAndUnavailableProd
 async function testRenderedSyncAndHistoryProviderAttribution() {
   const originalFetch = globalThis.fetch;
   const fetchCalls = [];
-  const historyRows = [
+  let historyRows = [
     {
       id: 501,
       timestamp: '2026-11-19T10:00:00.000Z',
@@ -1044,13 +1044,22 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     },
     { id: 500, timestamp: '2026-11-18T10:00:00.000Z', status: 'failed', action_id: 'sync', details: 'created: 0\nupdated: 0\nskipped: 0\nfailed: 1' }
   ];
+  const recordedHistoryRows = historyRows.slice();
+  let savedSchedulerSettings = { TicketingActiveProvider: 'connectwise-psa', 'CronSchedule_action1-ticketing': '', 'CronTimezone_action1-ticketing': 'UTC' };
+  let failHistoryRequest = false;
+  let failSchedulerSave = false;
   globalThis.fetch = (url, options = {}) => {
     const request = { url: String(url), options };
     fetchCalls.push(request);
     let payload;
     if (request.url.startsWith('/api/marketplace/')) payload = { operations: { sync: true } };
-    else if (request.url === '/api/settings' && request.options.method === 'POST') payload = { ok: true };
-    else if (request.url === '/api/settings') payload = { settings: { TicketingActiveProvider: 'connectwise-psa', 'CronSchedule_action1-ticketing': '', 'CronTimezone_action1-ticketing': 'UTC' } };
+    else if (request.url === '/api/settings' && request.options.method === 'POST') {
+      if (failSchedulerSave) return Promise.resolve(makeResponse({ error: 'Unable to save scheduler settings.' }, false));
+      savedSchedulerSettings = { ...savedSchedulerSettings, ...JSON.parse(request.options.body) };
+      payload = { ok: true };
+    }
+    else if (request.url === '/api/settings') payload = { settings: savedSchedulerSettings };
+    else if (request.url.startsWith('/api/history?') && failHistoryRequest) return Promise.resolve(makeResponse({}, false, 'History unavailable'));
     else if (request.url.startsWith('/api/history?')) payload = { rows: historyRows };
     else if (request.url.endsWith('/actions/sync')) payload = { message: 'ConnectWise PSA is not available in this version.' };
     else throw new Error(`Unexpected Sync/History request ${request.url}`);
@@ -1065,23 +1074,64 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     await new Promise((resolve) => setImmediate(resolve));
     const syncTree = syncRenderer.render({ integration: 'action1-ticketing' });
     let syncHtml = renderToStaticMarkup(expandComponents(syncRenderer, syncTree));
-    assert.match(syncHtml, /Active ticketing system:[\s\S]*ConnectWise PSA/);
+    assert.match(syncHtml, /Active ticketing system/);
+    assert.match(syncHtml, /ConnectWise PSA/);
+    assert.match(syncHtml, /Current status[\s\S]*Idle/, 'a terminal latest run should derive Idle as the current execution status');
+    assert.match(syncHtml, /Result:[\s\S]*Completed/, 'the last terminal outcome should remain visible separately');
+    assert.match(syncHtml, /Sync status[\s\S]*Refresh status[\s\S]*Run now/, 'run actions should appear in the Sync status header');
+    assert.match(syncHtml, /action1-ticketing-sync-ghost-button[\s\S]*Refresh status/, 'status refresh should use the compact ghost action');
+    assert.match(syncHtml, /action1-ticketing-sync-primary-button[\s\S]*Run now/, 'Run now should use the compact primary action');
+    assert.match(syncHtml, /Idle[\s\S]*· no active job/, 'Idle should use the neutral text-and-dot status presentation');
+    assert.match(syncHtml, /Scheduled sync[\s\S]*Disabled/, 'disabled scheduling should retain its status text beside a dot indicator');
+    assert.match(syncHtml, /LAST COMPLETED RUN/, 'the last run label should use the compact uppercase hierarchy');
+    assert.doesNotMatch(syncHtml, />Totals<\/h3>/, 'the four-column totals panel should not have a duplicate heading');
+    assert.match(syncHtml, /action1-ticketing-sync-ghost-button[\s\S]*Refresh scheduler status/, 'scheduler refresh should use the same compact ghost action');
     assert.match(syncHtml, /<span>Provider A<\/span>/, 'rendered Sync page should preserve the recorded latest-run provider separately from active settings');
     assert.match(syncHtml, /Scheduled runs use the ticketing system active when the run starts\./);
     assert.match(syncHtml, /Created[\s\S]*2/);
+    assert.match(syncHtml, /Updated[\s\S]*1/);
+    assert.match(syncHtml, /Skipped[\s\S]*3/);
+    assert.match(syncHtml, /Failed[\s\S]*0/);
     const interval = flatten(syncTree).find((element) => element.type === 'select' && element.props.id === 'action1-ticketing-sync-interval');
     const enabledSchedule = flatten(syncTree).find((element) => element.type === 'input' && element.props.type === 'checkbox');
     assert.equal(interval.props.value, '24', 'first-use Sync UI retains the disabled schedule 24-hour default');
     assert.equal(enabledSchedule.props.checked, false, 'first-use schedule remains disabled');
+    const initialSaveButton = flatten(syncTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Save scheduler settings');
+    const initialSchedulerRefresh = flatten(syncTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Refresh scheduler status');
+    assert.equal(initialSaveButton.props.disabled, true, 'scheduler Save is disabled when the saved values are unchanged');
+    assert.equal(initialSchedulerRefresh.props.disabled, false, 'scheduler refresh is available when the draft is clean');
     syncRenderer.invoke(() => interval.props.onChange({ target: { value: '6' } }));
     syncRenderer.invoke(() => enabledSchedule.props.onChange({ target: { checked: true } }));
     const editedSyncTree = syncRenderer.render({ integration: 'action1-ticketing' });
     const saveSchedule = flatten(editedSyncTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Save scheduler settings');
+    const blockedSchedulerRefresh = flatten(editedSyncTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Refresh scheduler status');
+    assert.equal(saveSchedule.props.disabled, false, 'scheduler Save becomes enabled after a meaningful draft change');
+    assert.equal(blockedSchedulerRefresh.props.disabled, true, 'scheduler refresh is disabled while unsaved changes exist');
     await syncRenderer.invoke(() => saveSchedule.props.onClick());
     const scheduleSave = fetchCalls.find((call) => call.url === '/api/settings' && call.options.method === 'POST');
     const scheduleBody = JSON.parse(scheduleSave.options.body);
     assert.equal(scheduleBody['CronSchedule_action1-ticketing'], '0 */6 * * *', 'rendered scheduler saves the selected Marketplace recurrence');
     assert.equal(scheduleBody['CronTimezone_action1-ticketing'], 'UTC', 'rendered scheduler preserves the saved timezone');
+    const savedSyncTree = syncRenderer.render({ integration: 'action1-ticketing' });
+    const savedSchedulerSave = flatten(savedSyncTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Save scheduler settings');
+    assert.equal(savedSchedulerSave.props.disabled, true, 'scheduler Save returns to disabled after successful persistence');
+
+    const savedInterval = flatten(savedSyncTree).find((element) => element.type === 'select' && element.props.id === 'action1-ticketing-sync-interval');
+    syncRenderer.invoke(() => savedInterval.props.onChange({ target: { value: '12' } }));
+    const dirtyBeforeStatusRefresh = syncRenderer.render({ integration: 'action1-ticketing' });
+    assert.equal(flatten(dirtyBeforeStatusRefresh).find((element) => element.type === 'button' && textOf(element).trim() === 'Refresh scheduler status').props.disabled, true);
+    await syncRenderer.invoke(() => flatten(dirtyBeforeStatusRefresh).find((element) => element.type === 'button' && textOf(element).trim() === 'Refresh status').props.onClick());
+    const dirtyAfterStatusRefresh = syncRenderer.render({ integration: 'action1-ticketing' });
+    assert.equal(flatten(dirtyAfterStatusRefresh).find((element) => element.type === 'select' && element.props.id === 'action1-ticketing-sync-interval').props.value, '12', 'status refresh must preserve an unsaved scheduler draft');
+    failSchedulerSave = true;
+    await syncRenderer.invoke(() => flatten(dirtyAfterStatusRefresh).find((element) => element.type === 'button' && textOf(element).trim() === 'Save scheduler settings').props.onClick());
+    const failedSaveTree = syncRenderer.render({ integration: 'action1-ticketing' });
+    const failedSaveHtml = renderToStaticMarkup(expandComponents(syncRenderer, failedSaveTree));
+    assert.match(failedSaveHtml, /Unable to save Action1 Ticketing scheduler settings/);
+    assert.equal(flatten(failedSaveTree).find((element) => element.type === 'select' && element.props.id === 'action1-ticketing-sync-interval').props.value, '12', 'failed Save preserves the scheduler draft');
+    assert.equal(flatten(failedSaveTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Save scheduler settings').props.disabled, false, 'failed Save leaves retry available');
+    failSchedulerSave = false;
+
     const runButton = flatten(syncTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Run now');
     assert(runButton, 'rendered Sync page exposes the Run now action');
     await syncRenderer.invoke(() => runButton.props.onClick());
@@ -1089,6 +1139,42 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     assert(fetchCalls.some((call) => call.url.endsWith('/actions/sync') && call.options.method === 'POST'), 'Run now dispatches through the declared sync action boundary');
     assert.match(syncHtml, /ConnectWise PSA is not available in this version/);
 
+    historyRows = [{ id: 502, timestamp: '2026-11-20T10:00:00.000Z', status: 'Running', action_id: 'sync', action_label: 'Sync', details: '' }, ...historyRows];
+    const runningRenderer = createHookHarness(uiModule.views.dashboard);
+    runningRenderer.render({ integration: 'action1-ticketing' });
+    await runningRenderer.startEffects();
+    await new Promise((resolve) => setImmediate(resolve));
+    const runningTree = runningRenderer.render({ integration: 'action1-ticketing' });
+    const runningHtml = renderToStaticMarkup(expandComponents(runningRenderer, runningTree));
+    assert.match(runningHtml, /Current status[\s\S]*Running/);
+    assert.match(runningHtml, /Result:[\s\S]*Completed/, 'active Running state must not hide the previous terminal outcome');
+    assert.equal(flatten(runningTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Run now').props.disabled, true, 'Run now is disabled while the latest Sync is active');
+
+    historyRows = [];
+    const emptyRenderer = createHookHarness(uiModule.views.dashboard);
+    emptyRenderer.render({ integration: 'action1-ticketing' });
+    await emptyRenderer.startEffects();
+    await new Promise((resolve) => setImmediate(resolve));
+    const emptyTree = emptyRenderer.render({ integration: 'action1-ticketing' });
+    const emptyHtml = renderToStaticMarkup(expandComponents(emptyRenderer, emptyTree));
+    assert.match(emptyHtml, /Current status[\s\S]*Not started/);
+    assert.match(emptyHtml, /Finished:[\s\S]*Not yet recorded/);
+    assert.match(emptyHtml, /Created[\s\S]*0/);
+    assert.equal(flatten(emptyTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Run now').props.disabled, false);
+
+    failHistoryRequest = true;
+    const unavailableRenderer = createHookHarness(uiModule.views.dashboard);
+    unavailableRenderer.render({ integration: 'action1-ticketing' });
+    await unavailableRenderer.startEffects();
+    await new Promise((resolve) => setImmediate(resolve));
+    const unavailableTree = unavailableRenderer.render({ integration: 'action1-ticketing' });
+    const unavailableHtml = renderToStaticMarkup(expandComponents(unavailableRenderer, unavailableTree));
+    assert.match(unavailableHtml, /Current status[\s\S]*Unavailable/);
+    assert.doesNotMatch(unavailableHtml, /Current status[\s\S]*Idle/);
+    assert.equal(flatten(unavailableTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Run now').props.disabled, true);
+
+    failHistoryRequest = false;
+    historyRows = recordedHistoryRows;
     const historyRenderer = createHookHarness(uiModule.views.history);
     const initialHistoryTree = historyRenderer.render({ integration: 'action1-ticketing' });
     assert.match(renderToStaticMarkup(expandComponents(historyRenderer, initialHistoryTree)), /Loading history/);
