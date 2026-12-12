@@ -1174,7 +1174,11 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     assert.equal(flatten(unavailableTree).find((element) => element.type === 'button' && textOf(element).trim() === 'Run now').props.disabled, true);
 
     failHistoryRequest = false;
-    historyRows = recordedHistoryRows;
+    historyRows = [
+      { id: 503, timestamp: '2026-11-20T10:00:00.000Z', status: 'running', action_id: 'sync', details: '' },
+      { id: 504, timestamp: '2026-11-20T09:00:00.000Z', status: 'interrupted', action_id: 'sync', details: '' },
+      ...recordedHistoryRows
+    ];
     const historyRenderer = createHookHarness(uiModule.views.history);
     const initialHistoryTree = historyRenderer.render({ integration: 'action1-ticketing' });
     assert.match(renderToStaticMarkup(expandComponents(historyRenderer, initialHistoryTree)), /Loading history/);
@@ -1183,7 +1187,16 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     const historyHtml = renderToStaticMarkup(expandComponents(historyRenderer, historyRenderer.render({ integration: 'action1-ticketing' })));
     assert.match(historyHtml, /Provider A/);
     assert.match(historyHtml, /Provider not recorded/);
-    assert.equal((historyHtml.match(/<th(?=[\s>])/g) || []).length, 6, 'rendered History retains the six approved columns');
+    assert.equal((historyHtml.match(/<th(?=[\s>])/g) || []).length, 7, 'rendered History keeps the seven listed data columns including Ticketing system');
+    assert.match(historyHtml, /Running/);
+    assert.match(historyHtml, /Interrupted/);
+    assert.match(historyHtml, /color:#1D4ED8/, 'Running records should use the active status color');
+    assert.match(historyHtml, /color:#92400E/, 'Interrupted records should use the warning status color');
+    assert.match(historyHtml, /Ticketing system[\s\S]*Provider A/);
+    assert.match(historyHtml, /<td[^>]*>[^<]*<\/td><td[^>]*>Provider A<\/td>/, 'provider should occupy the dedicated cell after the timestamp cell');
+    assert.match(historyHtml, /class="action1-ticketing-history-refresh"[\s\S]*height:34px[\s\S]*Refresh/);
+    assert.match(historyHtml, /color:#9a9a9a[^>]*>0<\/td>/, 'zero counters should use muted text');
+    assert.match(historyHtml, /font-weight:700[^>]*>2<\/td>/, 'nonzero counters should use stronger emphasis');
     assert.match(historyHtml, /Refresh/);
     assert.match(historyHtml, /2[\s\S]*1[\s\S]*3[\s\S]*0/);
   } finally {

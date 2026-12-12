@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { buildHistoryRows } from '../historyViewModel.mjs';
+import { resolveUiProvider } from './providerRegistry.js';
 
 const HISTORY_PAGE_SIZE = 30;
 
 const styles = {
   page: {
     width: '100%',
-    maxWidth: 820,
+    maxWidth: 960,
     margin: '0 auto',
     display: 'grid',
-    gap: '0.5rem'
+    gap: 16,
+    fontFamily: 'Arial, Helvetica, sans-serif',
+    color: '#1f1f1f'
   },
   header: {
     display: 'grid',
@@ -17,64 +20,109 @@ const styles = {
   },
   title: {
     margin: 0,
-    fontSize: '1.5rem',
+    fontSize: 26,
     lineHeight: 1.2
   },
   description: {
     margin: 0,
-    color: '#526173',
-    fontSize: '0.92rem',
-    lineHeight: 1.6,
+    color: '#595959',
+    fontSize: 14,
+    lineHeight: 1.5,
     maxWidth: 760
   },
   card: {
-    padding: '1.25rem',
-    border: '1px solid var(--border-color)',
+    padding: 0,
+    border: '1px solid #dcdcdc',
     borderRadius: 10,
-    background: 'rgba(255, 255, 255, 0.82)'
+    background: '#fff',
+    overflow: 'hidden'
   },
   headingRow: {
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: '1rem',
+    alignItems: 'center',
+    gap: 12,
     flexWrap: 'wrap',
-    marginBottom: '1rem'
+    padding: '18px 24px'
   },
-  cardTitle: {
-    margin: 0,
-    fontSize: '1.125rem',
-    fontWeight: 600,
-    lineHeight: 1.25
+  headingGroup: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: 10,
+    flexWrap: 'wrap'
   },
   cardMeta: {
-    margin: '0.25rem 0 0',
-    color: '#526173',
-    fontSize: '0.84rem',
+    margin: 0,
+    color: '#595959',
+    fontSize: 13,
     lineHeight: 1.5
   },
+  refreshButton: {
+    boxSizing: 'border-box',
+    height: 34,
+    padding: '0 10px',
+    borderRadius: 6,
+    font: '600 13px Arial, Helvetica, sans-serif',
+    cursor: 'pointer',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    whiteSpace: 'nowrap',
+    background: 'transparent',
+    color: '#0b3a8f',
+    border: '1px solid transparent'
+  },
   tableWrap: {
-    overflowX: 'auto'
+    width: '100%',
+    overflowX: 'auto',
+    borderTop: '1px solid #ececec'
   },
   table: {
     width: '100%',
-    borderCollapse: 'collapse'
+    borderCollapse: 'collapse',
+    tableLayout: 'auto'
   },
   tableHead: {
     textAlign: 'left',
-    padding: '0.65rem 0.35rem',
-    borderBottom: '1px solid var(--border-color)',
-    color: '#4B5563',
-    fontSize: '0.82rem',
+    padding: '9px 12px',
+    borderTop: '1px solid #ececec',
+    borderBottom: '1px solid #ececec',
+    background: '#f7f7f8',
+    color: '#595959',
+    fontSize: 12,
+    fontWeight: 700,
     textTransform: 'uppercase',
-    letterSpacing: '0.03em'
+    letterSpacing: '.04em',
+    whiteSpace: 'nowrap'
   },
   tableCell: {
-    padding: '0.8rem 0.35rem',
-    borderBottom: '1px solid var(--border-color)',
+    height: 44,
+    boxSizing: 'border-box',
+    padding: '0 12px',
+    borderBottom: '1px solid #ececec',
     verticalAlign: 'middle',
-    fontSize: '0.92rem',
-    color: '#0F172A'
+    fontSize: 14,
+    color: '#1f1f1f',
+    whiteSpace: 'nowrap'
+  },
+  startedCell: {
+    paddingLeft: 24,
+    fontVariantNumeric: 'tabular-nums'
+  },
+  providerCell: {
+    color: '#595959'
+  },
+  numericHead: {
+    textAlign: 'right',
+    fontVariantNumeric: 'tabular-nums',
+    width: 88
+  },
+  numericCell: {
+    textAlign: 'right',
+    fontVariantNumeric: 'tabular-nums'
+  },
+  finalCell: {
+    paddingRight: 24
   },
   resultText: {
     fontWeight: 500
@@ -93,8 +141,8 @@ const styles = {
 };
 
 function resultTone(result) {
-  if (result === 'Completed') return { color: '#15803D' };
-  if (result === 'Running') return { color: '#1D4ED8' };
+  if (result === 'Completed') return { color: '#1e6b34', fontWeight: 600 };
+  if (result === 'Running') return { color: '#1D4ED8', fontWeight: 600 };
   if (result === 'Interrupted') return { color: '#92400E' };
   if (result === 'Failed') return { color: '#B91C1C' };
   return { color: '#334155' };
@@ -160,44 +208,45 @@ function History({ integration }) {
 
       <div className="glass-panel" style={styles.card}>
         <div style={styles.headingRow}>
-          <div>
-            <h2 style={styles.cardTitle}>Recent runs</h2>
-            <p style={styles.cardMeta}>Showing latest 30 runs</p>
+          <div style={styles.headingGroup}>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>Recent runs</h2>
+            <span style={styles.cardMeta}>Latest 30 runs</span>
           </div>
-          <button className="btn-secondary" type="button" onClick={() => loadHistory('refresh')} disabled={refreshing}>
+          <button className="action1-ticketing-history-refresh" style={styles.refreshButton} type="button" onClick={() => loadHistory('refresh')} disabled={refreshing}>
+            <svg className={refreshing ? 'action1-ticketing-history-spin' : undefined} aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5" /></svg>
             {refreshing ? 'Refreshing...' : 'Refresh'}
           </button>
         </div>
 
         {recentRuns.length === 0 ? (
-          <div style={styles.emptyState}>No Action1 Ticketing runs have been recorded yet.</div>
+          <div style={{ ...styles.emptyState, padding: '16px 24px', borderTop: '1px solid #ececec' }}>No Action1 Ticketing runs have been recorded yet.</div>
         ) : (
           <div style={styles.tableWrap}>
-            <table style={styles.table}>
+            <table className="action1-ticketing-history-table" style={styles.table}>
               <thead>
-                <tr>
-                  <th style={styles.tableHead}>Started</th>
-                  <th style={styles.tableHead}>Result</th>
-                  <th style={styles.tableHead}>Created</th>
-                  <th style={styles.tableHead}>Updated</th>
-                  <th style={styles.tableHead}>Skipped</th>
-                  <th style={styles.tableHead}>Failed</th>
+                <tr style={{ background: '#f7f7f8' }}>
+                  <th scope="col" style={{ ...styles.tableHead, textAlign: 'left', paddingLeft: 24 }}>Started</th>
+                  <th scope="col" style={{ ...styles.tableHead, textAlign: 'left' }}>Ticketing system</th>
+                  <th scope="col" style={{ ...styles.tableHead, textAlign: 'left' }}>Result</th>
+                  <th scope="col" style={{ ...styles.tableHead, ...styles.numericHead }}>Created</th>
+                  <th scope="col" style={{ ...styles.tableHead, ...styles.numericHead }}>Updated</th>
+                  <th scope="col" style={{ ...styles.tableHead, ...styles.numericHead }}>Skipped</th>
+                  <th scope="col" style={{ ...styles.tableHead, ...styles.numericHead, paddingRight: 24 }}>Failed</th>
                 </tr>
               </thead>
               <tbody>
                 {recentRuns.map((row) => (
-                  <tr key={row.id ?? `${row.started}-${row.result}`}>
-                    <td style={styles.tableCell}>
-                      <div>{row.started}</div>
-                      <div style={styles.cardMeta}>{row.providerLabel}</div>
-                    </td>
+                  <tr key={row.id ?? `${row.started}-${row.result}`} className="action1-ticketing-history-row" style={{ borderBottom: '1px solid #ececec' }}>
+                    <td style={{ ...styles.tableCell, ...styles.startedCell }}>{row.started}</td>
+                    <td style={{ ...styles.tableCell, ...styles.providerCell }}>{row.providerLabel !== 'Provider not recorded' ? row.providerLabel : resolveUiProvider(row.providerId)?.label || row.providerLabel}</td>
                     <td style={styles.tableCell}>
                       <span style={{ ...styles.resultText, ...resultTone(row.result) }}>{row.result}</span>
                     </td>
-                    <td style={styles.tableCell}>{Number(row.created || 0).toLocaleString()}</td>
-                    <td style={styles.tableCell}>{Number(row.updated || 0).toLocaleString()}</td>
-                    <td style={styles.tableCell}>{Number(row.skipped || 0).toLocaleString()}</td>
-                    <td style={styles.tableCell}>{Number(row.failed || 0).toLocaleString()}</td>
+                    {['created', 'updated', 'skipped', 'failed'].map((metric, index) => {
+                      const count = Number(row[metric] || 0);
+                      const color = metric === 'failed' && count > 0 ? '#b3261e' : count === 0 ? '#9a9a9a' : '#1f1f1f';
+                      return <td key={metric} style={{ ...styles.tableCell, ...styles.numericCell, ...(index === 3 ? styles.finalCell : {}), color, fontWeight: count > 0 ? 700 : 400 }}>{count.toLocaleString()}</td>;
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -205,6 +254,7 @@ function History({ integration }) {
           </div>
         )}
       </div>
+      <style>{`.action1-ticketing-history-refresh:hover { background: #eef2fa !important; } .action1-ticketing-history-refresh:disabled { opacity: .45; cursor: default; } .action1-ticketing-history-row:hover { background: #fafbfd; } @keyframes action1-ticketing-history-spin { to { transform: rotate(360deg); } } .action1-ticketing-history-spin { animation: action1-ticketing-history-spin .8s linear infinite; } @media (max-width: 760px) { .action1-ticketing-history-table { min-width: 760px; } }`}</style>
     </div>
   );
 }

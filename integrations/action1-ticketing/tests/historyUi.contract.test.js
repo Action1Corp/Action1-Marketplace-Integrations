@@ -24,22 +24,29 @@ async function run() {
   assert(historySource.includes('<h1 className="page-title" style={styles.title}>History</h1>'), 'History.jsx should render the History page title');
   assert(historySource.includes('Review recent Action1 Ticketing synchronization runs and Marketplace action results.'), 'History.jsx should render the requested page description');
   assert(historySource.includes('Recent runs'), 'History.jsx should render the Recent runs card title');
-  assert(historySource.includes('Showing latest 30 runs'), 'History.jsx should explain the latest-30-runs limit');
+  assert(historySource.includes('Latest 30 runs'), 'History.jsx should show the latest-30-runs note inline with the heading');
+  assert(historySource.includes('action1-ticketing-history-refresh'), 'History refresh should use the compact ghost action');
   assert(historySource.includes('Refresh'), 'History.jsx should render a Refresh action');
   assert(historySource.includes('Started'), 'History.jsx should render the Started column');
+  assert(historySource.includes('Ticketing system'), 'History.jsx should render the dedicated Ticketing system column');
+  assert(historySource.includes('resolveUiProvider(row.providerId)?.label'), 'History should resolve registered provider IDs for display when run details lack a label');
   assert(historySource.includes('Result'), 'History.jsx should render the Result column');
   assert(historySource.includes('Created'), 'History.jsx should render the Created column');
   assert(historySource.includes('Updated'), 'History.jsx should render the Updated column');
   assert(historySource.includes('Skipped'), 'History.jsx should render the Skipped column');
   assert(historySource.includes('Failed'), 'History.jsx should render the Failed column');
+  assert(historySource.includes("count === 0 ? '#9a9a9a'"), 'zero counters should be muted');
+  assert(historySource.includes('fontWeight: count > 0 ? 700 : 400'), 'nonzero counters should be emphasized');
+  assert(historySource.includes('height: 44'), 'History rows should use the approved compact 44px height');
+  assert(historySource.includes('fontSize: 12'), 'History column headers should use compact uppercase typography');
   assert(historySource.includes('No Action1 Ticketing runs have been recorded yet.'), 'History.jsx should render a Action1 Ticketing-specific empty state');
   assert(historySource.includes('const HISTORY_PAGE_SIZE = 30;'), 'History.jsx should keep the Action1 Ticketing History limit in one local constant');
   assert(historySource.includes("fetch(`/api/history?integration=${integration}&page=1&pageSize=${HISTORY_PAGE_SIZE}`)"), 'History.jsx should request Marketplace history scoped by integration with pageSize=30');
   assert(historySource.includes('buildHistoryRows(rows).slice(0, HISTORY_PAGE_SIZE)'), 'History.jsx should also cap rendered rows client-side as a safe fallback');
-  assert(historySource.includes("maxWidth: 820"), 'History.jsx should use the same centered max-width shell as the other Action1 Ticketing pages');
+  assert(historySource.includes("maxWidth: 960"), 'History.jsx should use the Marketplace centered content width');
   assert(historySource.includes("margin: '0 auto'"), 'History.jsx should center the History page like Settings, Mapping, and Sync');
-  assert(historySource.includes("display: 'grid',\n    gap: '0.5rem'"), 'History.jsx should use the shared Action1 Ticketing page-shell gap convention');
-  assert(historySource.includes("fontSize: '1.125rem'"), 'History.jsx should use the shared card-heading typography baseline');
+  assert(historySource.includes("display: 'grid',\n    gap: 16"), 'History.jsx should use the shared page-shell gap convention');
+  assert(historySource.includes('fontSize: 18'), 'History.jsx should use the approved Recent runs heading typography');
   assert(!historySource.includes('sync_history'), 'History.jsx should not query or write sync_history directly');
   assert(!historySource.includes('lifecycle audit'), 'History.jsx should not expose standalone lifecycle audit terminology');
   assert(!historySource.includes('/api/scheduler/status'), 'History.jsx should not call standalone scheduler endpoints');
@@ -103,10 +110,13 @@ async function run() {
         'failed: 1',
         'HALO_PSA_SYNC_SUMMARY_END'
       ].join('\n')
-    }
+    },
+    { id: 105, timestamp: '2026-06-18T16:00:00.000Z', status: 'running', action_id: 'sync', details: '' },
+    { id: 106, timestamp: '2026-06-18T17:00:00.000Z', status: 'interrupted', action_id: 'sync', details: '' },
+    { id: 107, timestamp: '2026-06-18T18:00:00.000Z', status: 'queued-for-review', action_id: 'sync', details: '' }
   ]);
 
-  assert.strictEqual(mockedRows.length, 4, 'history view model should keep mocked Marketplace rows');
+  assert.strictEqual(mockedRows.length, 7, 'history view model should keep all mocked Marketplace rows');
   assert.strictEqual(mockedRows[0].result, 'Completed', 'history view model should normalize successful run status');
   assert.strictEqual(mockedRows[0].created, 4, 'history view model should parse created count from structured summary details');
   assert.strictEqual(mockedRows[0].updated, 3, 'history view model should parse updated count from structured summary details');
@@ -124,6 +134,11 @@ async function run() {
   assert.strictEqual(mockedRows[3].updated, 5, 'history view model should parse updated count from the explicit Action1 Ticketing summary block');
   assert.strictEqual(mockedRows[3].skipped, 8, 'history view model should ignore earlier skipped-looking log text when a summary block is present');
   assert.strictEqual(mockedRows[3].failed, 1, 'history view model should ignore earlier failed-looking log text when a summary block is present');
+  assert.strictEqual(mockedRows[4].result, 'Running', 'history should preserve active run status');
+  assert.strictEqual(mockedRows[5].result, 'Interrupted', 'history should preserve interrupted status');
+  assert.strictEqual(mockedRows[6].result, 'queued-for-review', 'history should retain other Marketplace statuses');
+  const connectWiseRow = historyViewModel.buildHistoryRows([{ id: 108, status: 'completed', details: JSON.stringify({ providerId: 'connectwise-psa' }) }])[0];
+  assert.strictEqual(connectWiseRow.providerLabel, 'ConnectWise PSA', 'history should resolve the registered ConnectWise provider display name');
   assert.strictEqual(mockedRows[1].providerLabel, 'Provider not recorded', 'legacy rows without provider attribution must not infer it from current settings');
   assert.strictEqual(historyViewModel.buildHistoryRows([]).length, 0, 'history view model should keep the empty state representable');
 }
