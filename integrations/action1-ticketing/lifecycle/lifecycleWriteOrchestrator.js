@@ -266,6 +266,7 @@ function buildEndpointComparisonInput(candidate, content) {
     summary: content.summary,
     details: content.details,
     detailsHtml: content.detailsHtml || '',
+    action1Links: content.action1Links || {},
     route: {
       destinationId: routing.destinationId || routing.haloClientId || '',
       ticketTypeId: routing.ticketTypeId || '',

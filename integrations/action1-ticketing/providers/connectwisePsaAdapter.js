@@ -2,6 +2,7 @@
 
 const { createConnectWiseApi, validateConnectWiseConnection } = require('./connectwiseApi');
 const { CONNECTWISE_CLIENT_ID } = require('./connectwiseClientId');
+const { renderConnectWiseMarkdown } = require('./connectwiseMarkdownRenderer');
 
 const BOARD_KINDS = Object.freeze({
   'service-boards': { path: '/service/boards', conditions: 'inactiveFlag=false and projectFlag=false', active: (row) => row.inactiveFlag !== true && row.projectFlag !== true },
@@ -157,7 +158,7 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
   const prepareTicket = async ({ input = {}, connection = {} } = {}) => {
     const route = input.effectiveRoute || input.route || {};
     const summary = truncateCodePoints(String(input.content?.summary || '').trim(), 100);
-    const description = String(input.content?.details || '');
+    const description = renderConnectWiseMarkdown({ candidate: input.candidate, content: input.content });
     const signalType = String(input.candidate?.identity?.signalType || input.candidate?.signal?.type || '').toUpperCase();
     const markers = { VULNERABILITY: 'Action1:VULNERABILITY', UPDATE: 'Action1:UPDATE', OFFLINE: 'Action1:OFFLINE', REBOOT_REQUIRED: 'Action1:REBOOT_REQUIRED', AUTOMATION_FAILED: 'Action1:AUTOMATION_FAILED' };
     const references = {
@@ -183,7 +184,7 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
       if (!/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger(Number(value))) throw safeError('CONNECTWISE_TICKET_CONFIGURATION_INVALID', `A valid ${field} reference is required before ticket creation.`);
       payload[field] = { id: Number(value) };
     }
-    return { payload, comparisonValue: JSON.stringify({ summary, initialDescription: description }), comparisonVersion: 'connectwise-managed-content-v1' };
+    return { payload, comparisonValue: JSON.stringify({ summary, initialDescription: description }), comparisonVersion: 'connectwise-managed-markdown-v2' };
   };
 
   const createTicket = async ({ input = {}, connection = {}, transport } = {}) => {

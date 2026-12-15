@@ -70,12 +70,15 @@ async function run() {
   const prepared = await adapter.prepareTicket({
     input: {
       candidate: { identity: { signalType: 'AUTOMATION_FAILED' } },
-      content: { summary: 'Automation failed', details: 'Generated description' },
+      content: { summary: 'Automation failed', details: 'Generated description', detailsHtml: '<strong>HTML must not be sent</strong>' },
       route: { destinationId: '42' }
     }, connection: cwConnection
   });
   assert.strictEqual(prepared.payload.summary, 'Automation failed');
-  assert.strictEqual(prepared.payload.initialDescription, 'Generated description');
+  assert(prepared.payload.initialDescription.startsWith('This ticket was created automatically by the Action1 Ticketing Connector.'));
+  assert(prepared.payload.initialDescription.includes('Generated description'));
+  assert(!prepared.payload.initialDescription.includes('<strong>') && !prepared.payload.initialDescription.includes('<a '), 'ConnectWise CREATE sends Markdown without raw HTML');
+  assert(!prepared.payload.initialDescription.includes('HTML must not be sent'), 'ConnectWise serialization ignores the shared HTML representation');
   assert.strictEqual(prepared.payload.externalXRef, 'Action1:AUTOMATION_FAILED');
   assert.strictEqual(prepared.payload.company.id, 42);
   assert.strictEqual(prepared.payload.board.id, 1);

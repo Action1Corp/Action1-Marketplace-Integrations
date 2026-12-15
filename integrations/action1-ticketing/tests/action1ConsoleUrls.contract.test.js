@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl } = require('../lifecycle/action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl } = require('../lifecycle/action1ConsoleUrls');
 
 function run() {
   const baseUrl = 'https://app.na-2.action1.com/api/3.0/';
@@ -22,6 +22,11 @@ function run() {
   assert.strictEqual(endpointUrl.searchParams.get('org'), 'org-1');
   assert.strictEqual(endpointUrl.searchParams.get('filter'), filter, 'endpoint Console filter remains correctly encoded');
   assert.strictEqual(endpointUrl.searchParams.get('limit'), '20');
+
+  const vulnerabilityUrl = new URL(buildAction1VulnerabilityConsoleUrl(baseUrl, 'org/1', 'CVE-2026-1234'));
+  assert.strictEqual(vulnerabilityUrl.origin, 'https://app.na-2.action1.com');
+  assert.strictEqual(vulnerabilityUrl.pathname, '/console/vulnerabilities/CVE-2026-1234/affected_endpoints');
+  assert.strictEqual(vulnerabilityUrl.searchParams.get('org'), 'org/1');
 }
 
 try {

@@ -22,6 +22,8 @@ function testEndpointSignalContentAndSafeEncoding() {
   assert(offline.details.includes('Offline threshold (days): 7'));
   assert(offline.details.includes('https://app.eu.action1.com/console/endpoints?'));
   assert(offline.detailsHtml.includes('&lt;endpoint &amp; one&gt;'));
+  assert.strictEqual(offline.details.includes('Last seen: May 1, 2026, 10:11'), true, 'endpoint timestamp is human-readable without changing source wall time');
+  assert(offline.action1Links.endpoint.url.includes('/console/endpoints?'));
   assert(!offline.detailsHtml.includes('<endpoint & one>'), 'untrusted endpoint/organization labels are escaped in HTML');
 
   const reboot = buildTicketContentFromCandidate({ candidate: endpointCandidate('REBOOT_REQUIRED'), action1BaseUrl: baseUrl });
@@ -56,6 +58,7 @@ function testVulnerabilityAndUpdateOrderingCapsAndLinks() {
   assert(update.details.includes('Action1 update:'));
   assert(update.details.includes('/console/updates?'));
   assert(update.detailsHtml.includes('&lt;Pkg &amp; One&gt;'));
+  assert.strictEqual(update.action1Links.problem.label, 'View missing update in Action1');
 }
 
 function testAutomationContentAndTitleCap() {
@@ -89,6 +92,8 @@ function testGroupedContentPreservesIdentityFactsOrderCapAndBranding() {
   assert.deepStrictEqual(content.visibleImpactedEndpoints.map((row) => row.endpointName), ['<Alpha & One>', 'Beta']);
   assert(content.detailsHtml.includes('&lt;Alpha &amp; One&gt;'), 'grouped endpoint values are escaped in HTML');
   assert(content.problemUrl.includes('/console/vulnerabilities/CVE-2026-1/affected_endpoints?org=org-1'));
+  assert.strictEqual(content.action1Links.problem.url, content.problemUrl);
+  assert(content.details.includes('Beta  May 2, 2026'), 'grouped timestamps use the shared display format');
 }
 
 testEndpointSignalContentAndSafeEncoding();

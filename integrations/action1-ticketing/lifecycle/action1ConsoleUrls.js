@@ -27,6 +27,14 @@ function buildAction1UpdatesConsoleUrl(apiBaseUrl, orgId, updateName) {
   return `${origin}/console/updates?${params.toString()}`;
 }
 
+function buildAction1VulnerabilityConsoleUrl(apiBaseUrl, orgId, vulnerabilityId) {
+  const origin = getOrigin(apiBaseUrl);
+  const org = asTrimmedString(orgId);
+  const id = asTrimmedString(vulnerabilityId);
+  if (!origin || !org || !id) return '';
+  return `${origin}/console/vulnerabilities/${encodeURIComponent(id)}/affected_endpoints?org=${encodeURIComponent(org)}`;
+}
+
 function getOrigin(baseUrl) {
   try {
     const u = new URL(String(baseUrl || ''));
@@ -43,5 +51,6 @@ function asTrimmedString(value) {
 module.exports = {
   buildAction1EndpointUrl,
   buildAction1UpdatesConsoleUrl,
+  buildAction1VulnerabilityConsoleUrl,
   getOrigin
 };

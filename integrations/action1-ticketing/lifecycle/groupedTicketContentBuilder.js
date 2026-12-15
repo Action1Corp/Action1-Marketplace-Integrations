@@ -1,5 +1,6 @@
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, getOrigin } = require('./action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl, getOrigin } = require('./action1ConsoleUrls');
 const { formatRemediationStatusLabel } = require('./statusLabelFormatter');
+const { formatTicketTimestamp } = require('./timestampFormatter');
 
 function buildGroupedTicketContentFromCandidate(input = {}) {
   const candidate = input?.candidate && typeof input.candidate === 'object' ? input.candidate : {};
@@ -38,6 +39,13 @@ function buildGroupedTicketContentFromCandidate(input = {}) {
       action1OrgName: candidate?.routing?.action1OrgName
     }),
     problemUrl,
+    action1Links: {
+      problem: problemUrl ? { label: groupedProblemLinkLabel(signalType), url: problemUrl } : null,
+      endpoints: visible.map((row) => ({
+        endpointId: asTrimmedString(row.endpointId || row?.endpoint?.id),
+        url: buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, row.endpointId || row?.endpoint?.id, row.endpointName || row?.endpoint?.name)
+      }))
+    },
     impactedEndpointCount,
     visibleImpactedEndpoints: visible.map(toVisibleEndpointForHash)
   };
@@ -55,6 +63,7 @@ function buildGroupedPayloadHashInput(input = {}) {
     issueKey: asTrimmedString(candidate?.issueKey || candidate?.grouped?.issueKey),
     impactedEndpointCount: Number(content.impactedEndpointCount || 0),
     visibleImpactedEndpoints: content.visibleImpactedEndpoints,
+    action1Links: content.action1Links,
     summary: content.summary,
     details: content.details,
     details_html: content.detailsHtml
@@ -89,11 +98,11 @@ function appendSignalDetails(lines, signalType, issueMetadata) {
 function appendEndpointTable(lines, signalType, visible) {
   if (signalType === 'AUTOMATION_FAILED') {
     lines.push('Endpoint  Status  Time  Description');
-    for (const row of visible) lines.push(`${orBlank(row.endpointName || row?.endpoint?.name)}  ${orBlank(row.status || row?.lastStatus)}  ${orBlank(row.time || row.failureTime || row?.endpointResultTime)}  ${asTrimmedString(row.description || row?.endpoint?.description)}`);
+    for (const row of visible) lines.push(`${orBlank(row.endpointName || row?.endpoint?.name)}  ${orBlank(row.status || row?.lastStatus)}  ${formatTicketTimestamp(row.time || row.failureTime || row?.endpointResultTime)}  ${asTrimmedString(row.description || row?.endpoint?.description)}`);
     return;
   }
   lines.push('Endpoint  Last Seen');
-  for (const row of visible) lines.push(`${orBlank(row.endpointName || row?.endpoint?.name)}  ${orBlank(row?.endpoint?.lastSeenAt || row.lastSeenAt)}`);
+  for (const row of visible) lines.push(`${orBlank(row.endpointName || row?.endpoint?.name)}  ${formatTicketTimestamp(row?.endpoint?.lastSeenAt || row.lastSeenAt)}`);
 }
 
 function buildGroupedProblemUrl(input) {
@@ -104,7 +113,7 @@ function buildGroupedProblemUrl(input) {
   if (!origin || !org) return '';
   if (signalType === 'VULNERABILITY') {
     const cveId = asTrimmedString(issue.cveId || issue.id);
-    return cveId ? `${origin}/console/vulnerabilities/${encodeURIComponent(cveId)}/affected_endpoints?org=${encodeURIComponent(org)}` : '';
+    return buildAction1VulnerabilityConsoleUrl(input?.action1BaseUrl, org, cveId);
   }
   if (signalType === 'UPDATE') {
     return buildAction1UpdatesConsoleUrl(

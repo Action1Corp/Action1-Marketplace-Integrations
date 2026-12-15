@@ -8,6 +8,7 @@ const { createLifecycleWriteOrchestrator } = require('../lifecycle/lifecycleWrit
 
 const adapter = createConnectWiseAdapter();
 const dispatcher = createProviderDispatcher(PROVIDER_REGISTRY);
+const UPDATED_DESCRIPTION = '**Signal:** Reboot required\n\n[View endpoint in Action1](https://app.na-2.action1.com/console/endpoints?org=org-1)';
 const connection = {
   TicketingProvider_connectwise_psa_ApiRegion: 'NA',
   TicketingProvider_connectwise_psa_CompanyId: 'tenant',
@@ -17,7 +18,7 @@ const connection = {
 };
 const input = (overrides = {}) => ({
   externalTicketRef: { id: '123' }, expectedRoute: { destinationId: '42' },
-  preparedTicket: { summary: 'New summary', initialDescription: 'New description', company: { id: 42 } }, ...overrides
+  preparedTicket: { summary: 'New summary', initialDescription: UPDATED_DESCRIPTION, company: { id: 42 } }, ...overrides
 });
 const ticket = (overrides = {}) => ({ id: 123, recordType: 'ServiceTicket', summary: 'Old summary', company: { id: 42 }, status: { id: 6 }, closedFlag: false, ...overrides });
 const note = (overrides = {}) => ({ id: 8, detailDescriptionFlag: true, text: 'Old description', ...overrides });
@@ -49,7 +50,7 @@ function transportFor({ ticketResponse = ticket(), pages = [[note()]], patchResu
     if (url.pathname.includes('/service/tickets/123/notes/')) {
       const configured = patchResults[patch++];
       if (configured instanceof Error) throw configured;
-      return configured || { status: 200, data: { id: 8, text: 'New description' } };
+      return configured || { status: 200, data: { id: 8, text: UPDATED_DESCRIPTION } };
     }
     if (url.pathname.endsWith('/company/companies/42')) return { status: 200, data: company };
     if (url.pathname.endsWith('/company/companies/statuses')) return { status: 200, data: statusRows };
@@ -77,13 +78,14 @@ async function run() {
   assert.strictEqual(patches.length, 2);
   assert.strictEqual(patches[0].data[0].path, 'summary');
   assert.strictEqual(patches[1].data[0].path, 'text');
+  assert.strictEqual(patches[1].data[0].value, input().preparedTicket.initialDescription, 'Replace PATCH sends the prepared Markdown description');
   assert(patches.every((call) => call.maxAttempts === 1), 'each write has one transport attempt');
   assert(paged.calls.find((call) => call.method === 'GET' && new URL(call.url).pathname.endsWith('/service/tickets/123')));
 
-  const current = transportFor({ ticketResponse: ticket({ summary: 'New summary' }), pages: [[note({ text: 'New description' })]] });
+  const current = transportFor({ ticketResponse: ticket({ summary: 'New summary' }), pages: [[note({ text: UPDATED_DESCRIPTION })]] });
   assert.deepStrictEqual(await adapter.updateTicket({ input: input(), connection, transport: current.transport }), { ok: true });
   assert.strictEqual(current.calls.filter((call) => call.method === 'PATCH').length, 0, 'current summary and note do not cause writes');
-  const summaryOnly = transportFor({ pages: [[note({ text: 'New description' })]] });
+  const summaryOnly = transportFor({ pages: [[note({ text: UPDATED_DESCRIPTION })]] });
   await adapter.updateTicket({ input: input(), connection, transport: summaryOnly.transport });
   assert.deepStrictEqual(summaryOnly.calls.filter((call) => call.method === 'PATCH').map((call) => call.data[0].path), ['summary']);
   const descriptionOnly = transportFor({ ticketResponse: ticket({ summary: 'New summary' }) });
@@ -111,7 +113,8 @@ async function run() {
   assert.strictEqual(append.calls.filter((call) => new URL(call.url).pathname.endsWith('/notes') && call.method === 'GET').length, 0, 'ordinary Append does not retrieve Notes');
   const appendPost = append.calls.find((call) => call.method === 'POST');
   assert(appendPost, 'Append writes exactly one new Internal Note');
-  assert.deepStrictEqual(appendPost.data, { text: 'New description', internalAnalysisFlag: true });
+  assert.deepStrictEqual(appendPost.data, { text: input().preparedTicket.initialDescription, internalAnalysisFlag: true });
+  assert(!appendPost.data.text.includes('<strong>') && !appendPost.data.text.includes('<a '), 'Append sends Markdown without raw HTML');
   for (const forbidden of ['detailDescriptionFlag', 'resolutionFlag', 'internalFlag', 'externalFlag', 'processNotifications']) assert.strictEqual(Object.hasOwn(appendPost.data, forbidden), false);
   assert.strictEqual(appendPost.maxAttempts, 1);
   assert.deepStrictEqual(append.calls.filter((call) => call.method === 'PATCH').map((call) => call.data[0].path), ['summary']);
@@ -207,7 +210,7 @@ async function run() {
   await adapter.updateTicket({ input: input(), connection, transport: reconcileTransport });
   assert.strictEqual(reconciliationCalls.filter((call) => call.method === 'PATCH' && new URL(call.url).pathname.endsWith('/service/tickets/123')).length, 1, 'later Sync does not repeat already-applied Summary PATCH');
   assert.strictEqual(reconciliationCalls.filter((call) => call.method === 'PATCH' && new URL(call.url).pathname.includes('/notes/')).length, 2, 'later Sync re-evaluates and retries only the description that remains different');
-  assert.strictEqual(persistedDescription, 'New description');
+  assert.strictEqual(persistedDescription, UPDATED_DESCRIPTION);
 
   const lifecycleConnection = {
     ...connection,

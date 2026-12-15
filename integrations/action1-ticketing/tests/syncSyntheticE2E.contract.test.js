@@ -238,13 +238,13 @@ function expectedSignalPayload(signal, payload) {
   assert.strictEqual(payload.externalXRef, `Action1:${signal}`);
   assert.ok(payload.summary.startsWith('[Action1]'), `${signal} title retains Action1 intent`);
   if (signal === 'OFFLINE') assert.match(payload.initialDescription, /offline threshold/i);
-  if (signal === 'REBOOT_REQUIRED') assert.match(payload.initialDescription, /Reboot status in Action1: Required/);
+  if (signal === 'REBOOT_REQUIRED') assert.match(payload.initialDescription, /\*\*Reboot status in Action1:\*\* Required/);
   if (signal === 'AUTOMATION_FAILED') assert.match(payload.initialDescription, /Install step failed/);
   if (signal === 'VULNERABILITY') assert.match(payload.initialDescription, /CVE-2026-1234/);
   if (signal === 'UPDATE') {
     assert.match(payload.initialDescription, /Security Patch/);
-    const line = payload.initialDescription.split(/\r?\n/).find((value) => value.startsWith('https://app.na-2.action1.com/console/updates?'));
-    assert.ok(line, 'UPDATE ticket includes a regional Action1 Updates Console link');
+    const line = payload.initialDescription.match(/\[View missing update in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
+    assert.ok(line, 'UPDATE ticket includes a descriptive regional Action1 Updates Console link');
     const url = new URL(line);
     assert.strictEqual(url.origin, 'https://app.na-2.action1.com');
     assert.strictEqual(url.searchParams.get('org'), ORG_ID);
@@ -484,7 +484,7 @@ async function runGroupingCoverage() {
         const body = harness.connectWiseRequests.find((row) => row.method === 'POST' && row.path === '/service/tickets').body.initialDescription;
         assert.match(body, /Alpha/);
         assert.match(body, /Showing 1 of 2 impacted endpoints/);
-        const linkLine = body.split(/\r?\n/).find((line) => line.startsWith('https://app.na-2.action1.com/console/vulnerabilities/'));
+        const linkLine = body.match(/\[View affected endpoints in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
         assert.ok(linkLine, 'grouped vulnerability body contains its Action1 affected-endpoints link');
         const problemUrl = new URL(linkLine);
         assert.strictEqual(problemUrl.pathname, '/console/vulnerabilities/CVE-2026-1234/affected_endpoints');
@@ -495,13 +495,13 @@ async function runGroupingCoverage() {
       }
       if (signal === 'UPDATE') {
         const body = harness.connectWiseRequests.find((row) => row.method === 'POST' && row.path === '/service/tickets').body.initialDescription;
-        const linkLine = body.split(/\r?\n/).find((line) => line.startsWith('https://app.na-2.action1.com/console/updates?'));
+        const linkLine = body.match(/\[View missing update in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
         assert.ok(linkLine, 'grouped update body includes its Action1 updates link');
         assert.strictEqual(new URL(linkLine).searchParams.get('filter'), 'Security Patch', 'grouped update link encodes the package filter once');
       }
       if (signal === 'AUTOMATION_FAILED') {
         const body = harness.connectWiseRequests.find((row) => row.method === 'POST' && row.path === '/service/tickets').body.initialDescription;
-        const linkLine = body.split(/\r?\n/).find((line) => line.startsWith('https://app.na-2.action1.com/console/automations/history/'));
+        const linkLine = body.match(/\[View automation run in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
         assert.ok(linkLine, 'grouped automation body links to the Action1 automation run');
         const automationUrl = new URL(linkLine);
         assert.strictEqual(automationUrl.pathname, '/console/automations/history/instance-1/details');
@@ -743,10 +743,13 @@ async function run() {
   assert.deepStrictEqual(post.body.type, { id: 3 });
   assert.strictEqual(post.body.externalXRef, 'Action1:REBOOT_REQUIRED');
   assert.ok(post.body.summary.includes(endpointName), 'summary contains the Action1 endpoint name');
+  assert.ok(post.body.initialDescription.includes('**Endpoint:** [Workstation & One]('), 'Markdown makes the endpoint name clickable');
+  assert.ok(post.body.initialDescription.includes('**Action1 Organization:** Contoso Manufacturing'));
+  assert.ok(post.body.initialDescription.includes('## Why this ticket was created'));
   assert.ok(post.body.initialDescription.includes('Contoso Manufacturing'), 'description identifies the Action1 organization');
-  assert.ok(post.body.initialDescription.includes('Reboot status in Action1: Required'), 'description contains qualifying signal evidence');
-  const action1Link = post.body.initialDescription.split(/\r?\n/).find((line) => line.startsWith('https://app.na-2.action1.com/console/endpoints?'));
-  assert.ok(action1Link, 'description includes an Action1 Console endpoint link');
+  assert.ok(post.body.initialDescription.includes('**Reboot status in Action1:** Required'), 'description contains qualifying signal evidence');
+  const action1Link = post.body.initialDescription.match(/\]\((https:\/\/[^)]+)\)/)?.[1];
+  assert.ok(action1Link, 'description includes a descriptive Markdown Action1 Console link');
   const link = new URL(action1Link);
   assert.strictEqual(link.origin, 'https://app.na-2.action1.com');
   assert.strictEqual(link.pathname, '/console/endpoints');

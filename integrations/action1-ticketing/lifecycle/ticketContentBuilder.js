@@ -1,5 +1,6 @@
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl } = require('./action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl } = require('./action1ConsoleUrls');
 const { formatRemediationStatusLabel } = require('./statusLabelFormatter');
+const { formatTicketTimestamp } = require('./timestampFormatter');
 
 const SIGNAL_TITLES = Object.freeze({
   OFFLINE: 'Endpoint offline',
@@ -24,6 +25,10 @@ function buildTicketContentFromCandidate(input = {}) {
     ? buildAction1UpdatesConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, primaryUpdateName) ||
       buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name)
     : buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name);
+  const endpointUrl = buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name);
+  const primaryVulnerability = signalType === 'VULNERABILITY' ? sortTopItems(signalType, matches)[0] : null;
+  const vulnerabilityId = asTrimmedString(primaryVulnerability?.id || primaryVulnerability?.cveId);
+  const vulnerabilityUrl = buildAction1VulnerabilityConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, vulnerabilityId);
   const action1Label = signalType === 'UPDATE' ? 'Action1 update:' : 'Action1 endpoint:';
 
   detailsLines.push(`Endpoint: ${endpointName}`);
@@ -46,6 +51,14 @@ function buildTicketContentFromCandidate(input = {}) {
     summary: `[Action1] ${endpointName} - ${signalTitle}`.slice(0, 240),
     details: detailsLines.join('\n'),
     detailsHtml: buildDetailsHtml(detailsLines),
+    action1Links: {
+      endpoint: endpointUrl ? { url: endpointUrl } : null,
+      problem: vulnerabilityUrl
+        ? { label: 'View vulnerability in Action1', url: vulnerabilityUrl }
+        : action1Url && signalType === 'UPDATE'
+          ? { label: 'View missing update in Action1', url: action1Url }
+          : null
+    },
     topItems: Math.min(matches.length, TOP_ITEM_LIMIT)
   };
 }
@@ -112,10 +125,7 @@ function summarizeBy(rows, keyFn) {
 }
 
 function formatDateTimeMinute(raw) {
-  const parts = parseDateParts(raw);
-  if (!parts) return asTrimmedString(raw);
-  if (!parts.hour || !parts.minute) return `${parts.year}-${parts.month}-${parts.day}`;
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  return formatTicketTimestamp(raw);
 }
 
 function formatDateOnly(raw) {
