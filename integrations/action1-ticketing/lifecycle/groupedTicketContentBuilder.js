@@ -11,7 +11,7 @@ function buildGroupedTicketContentFromCandidate(input = {}) {
   const impactedEndpointCount = toPositiveInt(grouped.impactedEndpointCount, impactedEndpointsSorted.length || 0);
   const visible = impactedEndpointsSorted.slice(0, normalizeVisibleLimit(input.maxImpactedEndpointsInGroupedTicket));
   const problemName = deriveProblemName(signalType, candidate, issueMetadata);
-  const summary = `[Action1] ${problemName} - ${signalTitle(signalType)} on ${impactedEndpointCount} endpoints`.slice(0, 240);
+  const summary = `[Action1] ${signalTitle(signalType)} on ${formatEndpointCount(impactedEndpointCount)} - ${problemName}`.slice(0, 240);
   const problemUrl = buildGroupedProblemUrl({ signalType, action1BaseUrl: input.action1BaseUrl, action1OrgId: candidate?.routing?.action1OrgId, issueMetadata });
 
   const details = ['This ticket was created automatically by the Action1 Ticketing Connector.', '', whyLine(signalType), `Action1 Organization: ${orDash(candidate?.routing?.action1OrgName)}`, ''];
@@ -137,10 +137,14 @@ function deriveProblemName(signalType, candidate, issueMetadata) {
 }
 
 function signalTitle(signalType) {
-  if (signalType === 'VULNERABILITY') return 'Vulnerability detected';
-  if (signalType === 'UPDATE') return 'Missing update detected';
-  if (signalType === 'AUTOMATION_FAILED') return 'Automation failures detected';
+  if (signalType === 'VULNERABILITY') return 'Vulnerability';
+  if (signalType === 'UPDATE') return 'Missing update';
+  if (signalType === 'AUTOMATION_FAILED') return 'Automation failed';
   return 'Signal detected';
+}
+
+function formatEndpointCount(count) {
+  return `${count} endpoint${count === 1 ? '' : 's'}`;
 }
 
 function whyLine(signalType) {

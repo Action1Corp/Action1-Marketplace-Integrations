@@ -35,6 +35,21 @@ function buildAction1VulnerabilityConsoleUrl(apiBaseUrl, orgId, vulnerabilityId)
   return `${origin}/console/vulnerabilities/${encodeURIComponent(id)}/affected_endpoints?org=${encodeURIComponent(org)}`;
 }
 
+function buildAction1VulnerabilityListUrl(apiBaseUrl, orgId, vulnerabilityId) {
+  const origin = getOrigin(apiBaseUrl);
+  const org = asTrimmedString(orgId);
+  const id = asTrimmedString(vulnerabilityId);
+  if (!origin || !org || !id) return '';
+  const params = new URLSearchParams({
+    limit: '200',
+    from: '0',
+    sortby: '-cve_id',
+    org,
+    filter: id
+  });
+  return `${origin}/console/vulnerabilities?${params.toString()}`;
+}
+
 function getOrigin(baseUrl) {
   try {
     const u = new URL(String(baseUrl || ''));
@@ -52,5 +67,6 @@ module.exports = {
   buildAction1EndpointUrl,
   buildAction1UpdatesConsoleUrl,
   buildAction1VulnerabilityConsoleUrl,
+  buildAction1VulnerabilityListUrl,
   getOrigin
 };

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl } = require('../lifecycle/action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl } = require('../lifecycle/action1ConsoleUrls');
 
 function run() {
   const baseUrl = 'https://app.na-2.action1.com/api/3.0/';
@@ -27,6 +27,19 @@ function run() {
   assert.strictEqual(vulnerabilityUrl.origin, 'https://app.na-2.action1.com');
   assert.strictEqual(vulnerabilityUrl.pathname, '/console/vulnerabilities/CVE-2026-1234/affected_endpoints');
   assert.strictEqual(vulnerabilityUrl.searchParams.get('org'), 'org/1');
+
+  const vulnerabilityListUrl = new URL(buildAction1VulnerabilityListUrl(baseUrl, 'org/1', 'CVE-2026-110161'));
+  assert.strictEqual(vulnerabilityListUrl.origin, 'https://app.na-2.action1.com');
+  assert.strictEqual(vulnerabilityListUrl.pathname, '/console/vulnerabilities');
+  assert.strictEqual(vulnerabilityListUrl.searchParams.get('limit'), '200');
+  assert.strictEqual(vulnerabilityListUrl.searchParams.get('from'), '0');
+  assert.strictEqual(vulnerabilityListUrl.searchParams.get('sortby'), '-cve_id');
+  assert.strictEqual(vulnerabilityListUrl.searchParams.get('org'), 'org/1');
+  assert.strictEqual(vulnerabilityListUrl.searchParams.get('filter'), 'CVE-2026-110161');
+
+  const encodedVulnerabilityListUrl = new URL(buildAction1VulnerabilityListUrl(baseUrl, 'org/a&b', 'CVE 2026/110161'));
+  assert.strictEqual(encodedVulnerabilityListUrl.searchParams.get('org'), 'org/a&b');
+  assert.strictEqual(encodedVulnerabilityListUrl.searchParams.get('filter'), 'CVE 2026/110161', 'CVE filter is encoded exactly once');
 }
 
 try {

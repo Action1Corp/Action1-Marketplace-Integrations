@@ -17,7 +17,7 @@ function endpointCandidate(signalType, overrides = {}) {
 
 function testEndpointSignalContentAndSafeEncoding() {
   const offline = buildTicketContentFromCandidate({ candidate: endpointCandidate('OFFLINE', { signal: { details: { thresholdDays: 7 } } }), action1BaseUrl: baseUrl });
-  assert(offline.summary.startsWith('[Action1] <endpoint & one> - Endpoint offline'));
+  assert.strictEqual(offline.summary, '[Action1] Endpoint offline - <endpoint & one>');
   assert(offline.details.includes('Why this ticket was created:'));
   assert(offline.details.includes('Offline threshold (days): 7'));
   assert(offline.details.includes('https://app.eu.action1.com/console/endpoints?'));
@@ -29,6 +29,34 @@ function testEndpointSignalContentAndSafeEncoding() {
   const reboot = buildTicketContentFromCandidate({ candidate: endpointCandidate('REBOOT_REQUIRED'), action1BaseUrl: baseUrl });
   assert(reboot.details.includes('Reboot status in Action1: Unknown'));
   assert(reboot.detailsHtml.includes('app.eu.action1.com'), 'console links retain the Action1 region origin');
+}
+
+function testApprovedSummaryNamesForAllSupportedModes() {
+  const endpointName = 'NYC-IT-WS-001';
+  const expectedEndpoint = {
+    OFFLINE: '[Action1] Endpoint offline - NYC-IT-WS-001',
+    REBOOT_REQUIRED: '[Action1] Reboot required - NYC-IT-WS-001',
+    AUTOMATION_FAILED: '[Action1] Automation failed - NYC-IT-WS-001',
+    VULNERABILITY: '[Action1] Vulnerabilities detected - NYC-IT-WS-001',
+    UPDATE: '[Action1] Updates required - NYC-IT-WS-001'
+  };
+  for (const [signalType, summary] of Object.entries(expectedEndpoint)) {
+    assert.strictEqual(buildTicketContentFromCandidate({ candidate: endpointCandidate(signalType, { endpoint: { id: 'ep-1', name: endpointName } }) }).summary, summary);
+  }
+
+  const grouped = (signalType, issueMetadata, impactedEndpointCount, issueKey = 'issue') => buildGroupedTicketContentFromCandidate({ candidate: {
+    identity: { identityKey: `org|${signalType}|issue`, orgLinkId: 'org-link', signalType },
+    issueKey, routing: { action1OrgName: 'Contoso' }, signal: { type: signalType },
+    grouped: { issueMetadata, impactedEndpointCount, impactedEndpoints: [] }
+  } }).summary;
+  assert.strictEqual(grouped('AUTOMATION_FAILED', { automationName: 'Test Automation 19' }, 1), '[Action1] Automation failed on 1 endpoint - Test Automation 19');
+  assert.strictEqual(grouped('AUTOMATION_FAILED', { automationName: 'Test Automation 19' }, 2), '[Action1] Automation failed on 2 endpoints - Test Automation 19');
+  assert.strictEqual(grouped('VULNERABILITY', { cveId: 'CVE-2026-110161' }, 3), '[Action1] Vulnerability on 3 endpoints - CVE-2026-110161');
+  assert.strictEqual(grouped('UPDATE', { packageName: '2024-10 Cumulative Update', version: 'KB5044280' }, 2), '[Action1] Missing update on 2 endpoints - 2024-10 Cumulative Update KB5044280');
+  assert.strictEqual(buildTicketContentFromCandidate({ candidate: endpointCandidate('OFFLINE', { endpoint: {} }) }).summary, '[Action1] Endpoint offline - Unknown Endpoint');
+  assert.strictEqual(grouped('VULNERABILITY', {}, 1, ''), '[Action1] Vulnerability on 1 endpoint - Vulnerability');
+  assert.strictEqual(grouped('UPDATE', {}, 1, ''), '[Action1] Missing update on 1 endpoint - Missing update');
+  assert.strictEqual(grouped('AUTOMATION_FAILED', {}, 1, ''), '[Action1] Automation failed on 1 endpoint - Automation run');
 }
 
 function testVulnerabilityAndUpdateOrderingCapsAndLinks() {
@@ -97,6 +125,7 @@ function testGroupedContentPreservesIdentityFactsOrderCapAndBranding() {
 }
 
 testEndpointSignalContentAndSafeEncoding();
+testApprovedSummaryNamesForAllSupportedModes();
 testVulnerabilityAndUpdateOrderingCapsAndLinks();
 testAutomationContentAndTitleCap();
 testGroupedContentPreservesIdentityFactsOrderCapAndBranding();

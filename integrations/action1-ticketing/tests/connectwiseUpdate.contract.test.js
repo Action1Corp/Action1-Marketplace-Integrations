@@ -184,10 +184,10 @@ async function run() {
   assert.strictEqual(malformedSuccess.calls.filter((call) => call.method === 'PATCH').length, 1);
 
   const generatedCandidate = {
-    identity: { signalType: 'OFFLINE' },
+    identity: { signalType: 'VULNERABILITY' },
     endpoint: { id: 'ep-1', name: 'NYC-IT-WS-001', lastSeenAt: '2026-11-07_13-17-57' },
     routing: { action1OrgId: 'org-1', action1OrgName: 'Acme' },
-    signal: { type: 'OFFLINE', reason: 'offline threshold met', matchedCount: 1, matchedItemsPreview: [], details: { thresholdDays: 7 } }
+    signal: { type: 'VULNERABILITY', reason: 'vulnerability match', matchedCount: 1, matchedItemsPreview: [{ id: 'CVE-2026-110161', cvssScore: 8.1, severity: 'High', remediationStatus: 'Overdue', remediationDeadline: '2026-10-20_22-17-36' }], details: { enabledSeverities: ['HIGH'] } }
   };
   const generatedConnection = {
     ...connection,
@@ -197,16 +197,24 @@ async function run() {
   };
   const generatedContent = buildTicketContentFromCandidate({ candidate: generatedCandidate, action1BaseUrl: 'https://app.na-2.action1.com/api/3.0/' });
   const generatedPrepared = await adapter.prepareTicket({ input: { candidate: generatedCandidate, content: generatedContent, effectiveRoute: { destinationId: '42' } }, connection: generatedConnection });
+  assert.strictEqual(generatedPrepared.payload.summary, '[Action1] Vulnerabilities detected - NYC-IT-WS-001', 'Replace and Append share the approved production Summary');
   const generatedDescription = generatedPrepared.payload.initialDescription;
   assert(generatedDescription.includes('**Endpoint:** NYC-IT-WS-001'));
   assert(generatedDescription.includes('**Why this ticket was created**'));
+  assert(generatedDescription.includes('deadline Oct 20, 2026'));
+  assert(generatedDescription.includes('[View vulnerability details in Action1]('));
+  const generatedProblemUrl = new URL(generatedDescription.match(/\[View vulnerability details in Action1\]\((https:\/\/[^)]+)\)/)[1]);
+  assert.strictEqual(generatedProblemUrl.pathname, '/console/vulnerabilities');
+  assert.strictEqual(generatedProblemUrl.searchParams.get('filter'), 'CVE-2026-110161');
+  assert.strictEqual(generatedProblemUrl.searchParams.get('org'), 'org-1');
   assert(!generatedDescription.includes('NYC\\-IT\\-WS\\-001') && !generatedDescription.includes('## '));
 
   const generatedReplaceCalls = [];
   const generatedReplaceTransport = async (options) => {
     generatedReplaceCalls.push(options);
     const url = new URL(options.url);
-    if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket({ summary: generatedPrepared.payload.summary }) };
+    if (url.pathname.endsWith('/service/tickets/123') && options.method === 'PATCH') return { status: 200, data: ticket({ summary: options.data[0].value }) };
+    if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket() };
     if (url.pathname.endsWith('/service/tickets/123/notes')) return { status: 200, data: [note({ text: 'old description' })] };
     if (url.pathname.endsWith('/service/tickets/123/notes/8')) return { status: 200, data: { id: 8, text: options.data[0].value } };
     if (url.pathname.endsWith('/company/companies/42')) return { status: 200, data: { id: 42, status: { id: 2 } } };
@@ -214,20 +222,23 @@ async function run() {
     throw new Error(`Unexpected generated Replace request ${options.method} ${url.pathname}`);
   };
   await adapter.updateTicket({ input: input({ preparedTicket: generatedPrepared.payload }), connection: generatedConnection, transport: generatedReplaceTransport });
-  assert.strictEqual(generatedReplaceCalls.find((call) => call.method === 'PATCH').data[0].value, generatedDescription, 'Replace sends the production-rendered Markdown');
+  assert.strictEqual(generatedReplaceCalls.find((call) => call.method === 'PATCH' && new URL(call.url).pathname.endsWith('/service/tickets/123')).data[0].value, generatedPrepared.payload.summary, 'Replace writes the approved shared Summary');
+  assert.strictEqual(generatedReplaceCalls.find((call) => call.method === 'PATCH' && new URL(call.url).pathname.endsWith('/notes/8')).data[0].value, generatedDescription, 'Replace sends the production-rendered Markdown');
 
   const generatedAppendConnection = { ...generatedConnection, TicketingProvider_connectwise_psa_TicketContentUpdateMode: 'append-new-note' };
   const generatedAppendCalls = [];
   const generatedAppendTransport = async (options) => {
     generatedAppendCalls.push(options);
     const url = new URL(options.url);
-    if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket({ summary: generatedPrepared.payload.summary }) };
+    if (url.pathname.endsWith('/service/tickets/123') && options.method === 'PATCH') return { status: 200, data: ticket({ summary: options.data[0].value }) };
+    if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket() };
     if (url.pathname.endsWith('/service/tickets/123/notes') && options.method === 'POST') return { status: 201, data: { id: 99, text: options.data.text, internalAnalysisFlag: true } };
     if (url.pathname.endsWith('/company/companies/42')) return { status: 200, data: { id: 42, status: { id: 2 } } };
     if (url.pathname.endsWith('/company/companies/statuses')) return { status: 200, data: [{ id: 2, disallowSavingFlag: false }] };
     throw new Error(`Unexpected generated Append request ${options.method} ${url.pathname}`);
   };
   await adapter.updateTicket({ input: input({ preparedTicket: generatedPrepared.payload }), connection: generatedAppendConnection, transport: generatedAppendTransport });
+  assert.strictEqual(generatedAppendCalls.find((call) => call.method === 'PATCH' && new URL(call.url).pathname.endsWith('/service/tickets/123')).data[0].value, generatedPrepared.payload.summary, 'Append writes the approved shared Summary before appending');
   assert.strictEqual(generatedAppendCalls.find((call) => call.method === 'POST' && new URL(call.url).pathname.endsWith('/notes')).data.text, generatedDescription, 'Append sends the production-rendered Markdown');
 
   let persistedSummary = 'Old summary';

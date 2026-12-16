@@ -3,6 +3,7 @@ const { PROVIDER_ADAPTER_OPERATIONS } = require('../providerAdapterContract');
 const { createConnectWiseAdapter } = require('../providers/connectwisePsaAdapter');
 const { createProviderDispatcher, PROVIDER_REGISTRY, resolveProvider } = require('../providerRegistry');
 const { buildTicketContentFromCandidate } = require('../lifecycle/ticketContentBuilder');
+const { buildGroupedTicketContentFromCandidate } = require('../lifecycle/groupedTicketContentBuilder');
 
 function createConnection() {
   return {
@@ -79,7 +80,7 @@ async function run() {
     input: { candidate: generatedCandidate, content: { ...generatedContent, detailsHtml: '<strong>HTML must not be sent</strong>' }, route: { destinationId: '42' } },
     connection: cwConnection
   });
-  assert(prepared.payload.summary.startsWith('[Action1] NYC-IT-WS-001'));
+  assert.strictEqual(prepared.payload.summary, '[Action1] Automation failed - NYC-IT-WS-001');
   assert(prepared.payload.initialDescription.startsWith('This ticket was created automatically by the Action1 Ticketing Connector.'));
   assert(prepared.payload.initialDescription.includes('NYC-IT-WS-001'));
   assert(prepared.payload.initialDescription.includes('**Endpoint:** NYC-IT-WS-001'));
@@ -107,7 +108,25 @@ async function run() {
   }
   const longPrepared = await adapter.prepareTicket({ input: { candidate: { signal: { type: 'UPDATE' } }, content: { summary: `${'A'.repeat(99)}😀tail`, details: 'Description' }, effectiveRoute: { destinationId: '42' } }, connection: cwConnection });
   assert.strictEqual([...longPrepared.payload.summary].length, 100, 'summary truncation uses Unicode code points');
-  assert.strictEqual(longPrepared.payload.summary.endsWith('😀'), true, 'summary truncation does not split a surrogate pair');
+  assert.strictEqual(longPrepared.payload.summary.endsWith('…'), true, 'an arbitrary long value is shortened with an ellipsis');
+  const longUpdateCandidate = {
+    identity: { identityKey: 'org|UPDATE|pkg:ver', orgLinkId: 'org', signalType: 'UPDATE' },
+    issueKey: 'pkg:ver', signal: { type: 'UPDATE' },
+    grouped: { issueMetadata: { packageName: '2024-10 Cumulative Update for Windows 11 for x64-based Systems (KB5044280)' }, impactedEndpointCount: 3, impactedEndpoints: [] }
+  };
+  const fullLongUpdate = buildGroupedTicketContentFromCandidate({ candidate: longUpdateCandidate });
+  assert([...fullLongUpdate.summary].length > 100, 'shared content preserves the full title beyond the ConnectWise limit');
+  const shortenedUpdate = await adapter.prepareTicket({ input: { candidate: longUpdateCandidate, content: fullLongUpdate, effectiveRoute: { destinationId: '42' } }, connection: cwConnection });
+  assert.strictEqual([...shortenedUpdate.payload.summary].length <= 100, true);
+  assert(shortenedUpdate.payload.summary.startsWith('[Action1] Missing update on 3 endpoints - '), 'fixed signal and grouped count survive shortening');
+  assert(shortenedUpdate.payload.summary.includes('… (KB5044280)'), 'the KB identifier survives while the update name is shortened');
+  assert(!shortenedUpdate.payload.summary.includes('systems (KB'), 'the update name is shortened at a word boundary');
+  const unchangedShort = await adapter.prepareTicket({ input: { candidate: generatedCandidate, content: { summary: '[Action1] Automation failed - NYC-IT-WS-001', details: 'Description' }, effectiveRoute: { destinationId: '42' } }, connection: cwConnection });
+  assert.strictEqual(unchangedShort.payload.summary, '[Action1] Automation failed - NYC-IT-WS-001', 'normal length titles are unchanged');
+  const longCve = 'CVE-2026-110161';
+  const cvePrepared = await adapter.prepareTicket({ input: { candidate: { signal: { type: 'VULNERABILITY' } }, content: { summary: `[Action1] Vulnerability on 12 endpoints - ${'Very long vulnerability name '.repeat(5)}${longCve}`, details: 'Description' }, effectiveRoute: { destinationId: '42' } }, connection: cwConnection });
+  assert(cvePrepared.payload.summary.includes(longCve), 'CVE identifier survives provider shortening');
+  assert([...cvePrepared.payload.summary].length <= 100);
   const createCalls = [];
   const createTransport = async (options) => {
     createCalls.push(options);
@@ -122,6 +141,20 @@ async function run() {
   const createRequest = createCalls.find((call) => call.method === 'POST');
   assert.strictEqual(createRequest.data.initialDescription, prepared.payload.initialDescription, 'CREATE sends the production-rendered Markdown');
   assert.strictEqual(createRequest.data.processNotifications, undefined, 'provider does not manage or suppress notifications');
+
+  const vulnerabilityCandidate = {
+    identity: { signalType: 'VULNERABILITY' },
+    endpoint: { id: 'ep-vuln', name: 'Vulnerability Host', lastSeenAt: '2026-11-07_13-17-57' },
+    routing: { action1OrgId: 'org/1', action1OrgName: 'Contoso' },
+    signal: { type: 'VULNERABILITY', matchedCount: 1, matchedItemsPreview: [{ id: 'CVE-2026-110161', cvssScore: 8.1, severity: 'High', remediationStatus: 'Overdue', remediationDeadline: '2026-10-20_22-17-36' }], details: { enabledSeverities: ['HIGH'] } }
+  };
+  const vulnerabilityContent = buildTicketContentFromCandidate({ candidate: vulnerabilityCandidate, action1BaseUrl: 'https://app.eu.action1.com/api/3.0/' });
+  const vulnerabilityPrepared = await adapter.prepareTicket({ input: { candidate: vulnerabilityCandidate, content: vulnerabilityContent, effectiveRoute: { destinationId: '42' } }, connection: cwConnection });
+  await adapter.createTicket({ input: { preparedTicket: vulnerabilityPrepared.payload }, connection: cwConnection, transport: createTransport });
+  const vulnerabilityPost = createCalls.find((call) => call.method === 'POST' && call.data.externalXRef === 'Action1:VULNERABILITY');
+  assert(vulnerabilityPost.data.initialDescription.includes('deadline Oct 20, 2026'));
+  assert(vulnerabilityPost.data.initialDescription.includes('[View vulnerability details in Action1]('));
+  assert(new URL(vulnerabilityPost.data.initialDescription.match(/\[View vulnerability details in Action1\]\((https:\/\/[^)]+)\)/)[1]).pathname === '/console/vulnerabilities');
   let deniedPostCount = 0;
   const ineligible = await adapter.createTicket({ input: { preparedTicket: prepared.payload }, connection: cwConnection, transport: async (options) => {
     if (options.url.includes('/company/companies/statuses')) return { status: 200, data: [{ id: 5, disallowSavingFlag: true }] };

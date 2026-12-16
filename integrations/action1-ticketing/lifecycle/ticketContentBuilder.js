@@ -1,4 +1,4 @@
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl } = require('./action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl } = require('./action1ConsoleUrls');
 const { formatRemediationStatusLabel } = require('./statusLabelFormatter');
 const { formatTicketTimestamp } = require('./timestampFormatter');
 
@@ -7,7 +7,7 @@ const SIGNAL_TITLES = Object.freeze({
   REBOOT_REQUIRED: 'Reboot required',
   VULNERABILITY: 'Vulnerabilities detected',
   UPDATE: 'Updates required',
-  AUTOMATION_FAILED: 'Automation failures detected'
+  AUTOMATION_FAILED: 'Automation failed'
 });
 
 const TOP_ITEM_LIMIT = 10;
@@ -21,14 +21,18 @@ function buildTicketContentFromCandidate(input = {}) {
   const matches = Array.isArray(candidate?.signal?.matchedItemsPreview) ? candidate.signal.matchedItemsPreview : [];
   const matchedCount = Number(candidate?.signal?.matchedCount || 0);
   const primaryUpdateName = signalType === 'UPDATE' ? derivePrimaryUpdateName(matches) : '';
+  const primaryUpdateUrl = signalType === 'UPDATE'
+    ? buildAction1UpdatesConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, primaryUpdateName)
+    : '';
   const action1Url = signalType === 'UPDATE'
-    ? buildAction1UpdatesConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, primaryUpdateName) ||
+    ? primaryUpdateUrl ||
       buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name)
     : buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name);
   const endpointUrl = buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name);
   const primaryVulnerability = signalType === 'VULNERABILITY' ? sortTopItems(signalType, matches)[0] : null;
   const vulnerabilityId = asTrimmedString(primaryVulnerability?.id || primaryVulnerability?.cveId);
   const vulnerabilityUrl = buildAction1VulnerabilityConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, vulnerabilityId);
+  const visibleIssues = sortTopItems(signalType, matches).slice(0, TOP_ITEM_LIMIT);
   const action1Label = signalType === 'UPDATE' ? 'Action1 update:' : 'Action1 endpoint:';
 
   detailsLines.push(`Endpoint: ${endpointName}`);
@@ -48,19 +52,36 @@ function buildTicketContentFromCandidate(input = {}) {
   appendSignalSpecificSections(detailsLines, signalType, candidate, matches, matchedCount);
 
   return {
-    summary: `[Action1] ${endpointName} - ${signalTitle}`.slice(0, 240),
+    summary: `[Action1] ${signalTitle} - ${endpointName}`.slice(0, 240),
     details: detailsLines.join('\n'),
     detailsHtml: buildDetailsHtml(detailsLines),
     action1Links: {
       endpoint: endpointUrl ? { url: endpointUrl } : null,
-      problem: vulnerabilityUrl
+      problem: vulnerabilityUrl && (signalType !== 'VULNERABILITY' || visibleIssues.length === 1)
         ? { label: 'View vulnerability in Action1', url: vulnerabilityUrl }
-        : action1Url && signalType === 'UPDATE'
-          ? { label: 'View missing update in Action1', url: action1Url }
-          : null
+        : primaryUpdateUrl && signalType === 'UPDATE'
+          ? { label: 'View missing update in Action1', url: primaryUpdateUrl }
+          : null,
+      issues: buildIndividualIssueLinks(signalType, visibleIssues, input.action1BaseUrl, candidate?.routing?.action1OrgId)
     },
     topItems: Math.min(matches.length, TOP_ITEM_LIMIT)
   };
+}
+
+function buildIndividualIssueLinks(signalType, visibleIssues, action1BaseUrl, action1OrgId) {
+  if (signalType === 'VULNERABILITY') {
+    return visibleIssues.map((row) => {
+      const id = asTrimmedString(row?.id || row?.cveId);
+      return { label: id || '-', url: buildAction1VulnerabilityListUrl(action1BaseUrl, action1OrgId, id) };
+    });
+  }
+  if (signalType === 'UPDATE') {
+    return visibleIssues.map((row) => {
+      const name = toFriendlyPackageName(row?.packageName || row?.displayName || row?.id);
+      return { label: name || '-', url: buildAction1UpdatesConsoleUrl(action1BaseUrl, action1OrgId, name) };
+    });
+  }
+  return [];
 }
 
 function appendSignalSpecificSections(lines, signalType, candidate, matches, matchedCount) {

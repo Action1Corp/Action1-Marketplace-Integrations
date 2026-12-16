@@ -157,7 +157,7 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
 
   const prepareTicket = async ({ input = {}, connection = {} } = {}) => {
     const route = input.effectiveRoute || input.route || {};
-    const summary = truncateCodePoints(String(input.content?.summary || '').trim(), 100);
+    const summary = shortenConnectWiseSummary(String(input.content?.summary || '').trim(), 100);
     const description = renderConnectWiseMarkdown({ candidate: input.candidate, content: input.content });
     const signalType = String(input.candidate?.identity?.signalType || input.candidate?.signal?.type || '').toUpperCase();
     const markers = { VULNERABILITY: 'Action1:VULNERABILITY', UPDATE: 'Action1:UPDATE', OFFLINE: 'Action1:OFFLINE', REBOOT_REQUIRED: 'Action1:REBOOT_REQUIRED', AUTOMATION_FAILED: 'Action1:AUTOMATION_FAILED' };
@@ -350,6 +350,46 @@ async function writeConnectWiseNotePost(api, transport, connection, path, body, 
 }
 
 function truncateCodePoints(value, max) { return [...value].slice(0, max).join(''); }
+
+function shortenConnectWiseSummary(value, max) {
+  const characters = [...value];
+  if (characters.length <= max) return value;
+
+  const structure = value.match(/^(\[Action1\] (?:Endpoint offline|Reboot required|Automation failed|Vulnerabilities detected|Updates required) - |\[Action1\] (?:Automation failed|Vulnerability|Missing update) on \d+ endpoints? - )(.*)$/u);
+  if (structure) {
+    const fixedPrefix = structure[1];
+    const objectName = structure[2];
+    const nameBudget = max - [...fixedPrefix].length;
+    if (nameBudget > 0) return `${fixedPrefix}${shortenSummaryName(objectName, nameBudget)}`;
+  }
+  return shortenSummaryName(value, max);
+}
+
+function shortenSummaryName(value, max) {
+  if (max < 2) return truncateCodePoints(value, max);
+  const characters = [...value];
+  if (characters.length <= max) return value;
+
+  const identifier = value.match(/\(KB\d+\)|CVE-\d{4}-\d+/i);
+  if (identifier && [...identifier[0]].length + 2 < max) {
+    const identifierLength = [...identifier[0]].length;
+    const prefixBudget = max - identifierLength - 2;
+    const prefix = shortenAtWord(value.slice(0, identifier.index).trimEnd(), prefixBudget);
+    return prefix ? `${prefix}… ${identifier[0]}` : truncateCodePoints(identifier[0], max);
+  }
+
+  return `${shortenAtWord(value, max - 1)}…`;
+}
+
+function shortenAtWord(value, max) {
+  if (max <= 0) return '';
+  const characters = [...value];
+  if (characters.length <= max) return value;
+  const prefix = characters.slice(0, max).join('');
+  const boundary = prefix.lastIndexOf(' ');
+  const minimumUsefulPrefix = Math.floor(max / 2);
+  return (boundary >= minimumUsefulPrefix ? prefix.slice(0, boundary) : prefix).trimEnd();
+}
 function validateCreatePayload(payload) {
   if (!payload || typeof payload !== 'object' || !payload.summary || [...String(payload.summary)].length > 100 || typeof payload.initialDescription !== 'string' || !/^Action1:(VULNERABILITY|UPDATE|OFFLINE|REBOOT_REQUIRED|AUTOMATION_FAILED)$/.test(String(payload.externalXRef || ''))) throw safeError('CONNECTWISE_TICKET_PAYLOAD_INVALID', 'The prepared ConnectWise ticket is incomplete or invalid.');
   for (const field of ['company', 'board', 'status', 'type']) if (!Number.isSafeInteger(payload[field]?.id) || payload[field].id <= 0) throw safeError('CONNECTWISE_TICKET_PAYLOAD_INVALID', 'The prepared ConnectWise ticket is incomplete or invalid.');

@@ -1,6 +1,7 @@
 'use strict';
 
-const { formatTicketTimestamp } = require('../lifecycle/timestampFormatter');
+const { formatTicketTimestamp, formatTicketDate } = require('../lifecycle/timestampFormatter');
+const { buildAction1VulnerabilityListUrl } = require('../lifecycle/action1ConsoleUrls');
 
 const SECTION_HEADINGS = new Set([
   'Why this ticket was created:',
@@ -20,6 +21,7 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
   const out = ['This ticket was created automatically by the Action1 Ticketing Connector.'];
   let skipNextUrl = false;
   let endpointsWritten = false;
+  let issueIndex = 0;
 
   for (const sourceLine of lines) {
     const line = String(sourceLine || '').trimEnd();
@@ -54,12 +56,12 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
       continue;
     }
     if (links.problem?.label && line === `${links.problem.label}:`) {
-      if (links.problem.url) out.push(markdownLink(links.problem.label, links.problem.url));
+      if (links.problem.url) out.push(renderProblemLink(candidate, links.problem, signalType));
       skipNextUrl = true;
       continue;
     }
     if (line === 'Action1 vulnerability:') {
-      if (links.problem?.url) out.push(markdownLink(links.problem.label || 'View vulnerability in Action1', links.problem.url));
+      if (links.problem?.url) out.push(renderProblemLink(candidate, links.problem, signalType));
       skipNextUrl = true;
       continue;
     }
@@ -80,22 +82,38 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
         out.push(`**Endpoint:** ${escapeMarkdownText(value)}`);
       } else if (label === 'Last seen') {
         out.push(`**Last seen:** ${escapeMarkdownText(formatTicketTimestamp(value))}`);
+      } else if (label === 'Deadline' || label === 'SLA deadline') {
+        out.push(`**${escapeMarkdownText(label)}:** ${escapeMarkdownText(formatTicketDate(value))}`);
       } else {
         out.push(`**${escapeMarkdownText(label)}:** ${escapeMarkdownText(value)}`);
         if (label === 'Signal' && signalType === 'VULNERABILITY' && links.problem?.url) {
-          out.push(markdownLink(links.problem.label || 'View vulnerability in Action1', links.problem.url));
+          out.push(renderProblemLink(candidate, links.problem, signalType));
         }
       }
       continue;
     }
     if (line.startsWith('- ')) {
-      out.push(`- ${escapeMarkdownText(line.slice(2))}`);
+      const itemText = line.slice(2);
+      if (signalType === 'VULNERABILITY' || signalType === 'UPDATE') {
+        const itemLink = content.action1Links?.issues?.[issueIndex++];
+        out.push(renderIssueLine(itemText, itemLink, signalType));
+      } else {
+        out.push(`- ${escapeMarkdownText(formatSignalDeadline(itemText, signalType))}`);
+      }
       continue;
     }
     out.push(escapeMarkdownText(line));
   }
 
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function renderIssueLine(itemText, itemLink, signalType) {
+  const separator = itemText.indexOf(' | ');
+  const label = separator >= 0 ? itemText.slice(0, separator) : itemText;
+  const remainder = separator >= 0 ? itemText.slice(separator) : '';
+  const link = itemLink && itemLink.label === label ? markdownLink(label, itemLink.url) : escapeMarkdownText(label);
+  return `- ${link}${escapeMarkdownText(formatSignalDeadline(remainder, signalType))}`;
 }
 
 function appendGroupedEndpoints(out, content) {
@@ -109,10 +127,36 @@ function appendGroupedEndpoints(out, content) {
     const isAutomation = Boolean(row.status || row.time || row.description);
     const timestamp = formatTicketTimestamp(row.time || row.lastSeenAt);
     const suffix = isAutomation
-      ? [row.status && `Status: ${escapeMarkdownText(row.status)}`, row.time && `Time: ${escapeMarkdownText(timestamp)}`, row.description && `Description: ${escapeMarkdownText(row.description)}`].filter(Boolean).join(' — ')
+      ? [row.status && `Status: ${escapeMarkdownText(row.status)}`, row.time && `Time: ${escapeMarkdownText(timestamp)}`, row.description && `Description: ${escapeMarkdownText(row.description)}`].filter(Boolean).join(' - ')
       : `Last seen: ${escapeMarkdownText(formatTicketTimestamp(row.lastSeenAt))}`;
-    out.push('', `- ${endpoint}${suffix ? ` — ${suffix}` : ''}`);
+    out.push('', `- ${endpoint}${suffix ? ` - ${suffix}` : ''}`);
   }
+}
+
+function renderProblemLink(candidate, problem, signalType) {
+  if (String(signalType || '').toUpperCase() !== 'VULNERABILITY') {
+    return markdownLink(problem.label || 'View in Action1', problem.url);
+  }
+  return markdownLink('View vulnerability details in Action1', buildVulnerabilityListUrl(candidate, problem.url) || problem.url);
+}
+
+function buildVulnerabilityListUrl(candidate, affectedEndpointsUrl) {
+  try {
+    const current = new URL(String(affectedEndpointsUrl || ''));
+    if (current.pathname === '/console/vulnerabilities') return current.toString();
+    const match = current.pathname.match(/\/console\/vulnerabilities\/([^/]+)\/affected_endpoints\/?$/);
+    if (!match) return '';
+    const cve = decodeURIComponent(match[1]);
+    const org = candidate?.routing?.action1OrgId || current.searchParams.get('org');
+    return buildAction1VulnerabilityListUrl(current.origin, org, cve);
+  } catch {
+    return '';
+  }
+}
+
+function formatSignalDeadline(value, signalType) {
+  if (!['VULNERABILITY', 'UPDATE'].includes(String(signalType || '').toUpperCase())) return value;
+  return String(value ?? '').replace(/(\bdeadline\s+)([^|]+)/i, (_match, label, date) => `${label}${formatTicketDate(date.trim())}`);
 }
 
 function isGroupedEndpointText(line, endpoints) {

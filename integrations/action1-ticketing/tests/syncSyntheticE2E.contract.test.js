@@ -484,10 +484,11 @@ async function runGroupingCoverage() {
         const body = harness.connectWiseRequests.find((row) => row.method === 'POST' && row.path === '/service/tickets').body.initialDescription;
         assert.match(body, /Alpha/);
         assert.match(body, /Showing 1 of 2 impacted endpoints/);
-        const linkLine = body.match(/\[View affected endpoints in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
+        const linkLine = body.match(/\[View vulnerability details in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
         assert.ok(linkLine, 'grouped vulnerability body contains its Action1 affected-endpoints link');
         const problemUrl = new URL(linkLine);
-        assert.strictEqual(problemUrl.pathname, '/console/vulnerabilities/CVE-2026-1234/affected_endpoints');
+        assert.strictEqual(problemUrl.pathname, '/console/vulnerabilities');
+        assert.strictEqual(problemUrl.searchParams.get('filter'), 'CVE-2026-1234');
         assert.strictEqual(problemUrl.searchParams.get('org'), ORG_ID);
         harness.options.vulnerabilities[0].cvss_score = 9.9;
         const changed = await harness.execute();
