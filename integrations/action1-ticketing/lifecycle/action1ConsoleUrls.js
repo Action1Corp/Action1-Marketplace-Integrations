@@ -50,6 +50,14 @@ function buildAction1VulnerabilityListUrl(apiBaseUrl, orgId, vulnerabilityId) {
   return `${origin}/console/vulnerabilities?${params.toString()}`;
 }
 
+function buildAction1AutomationHistoryUrl(apiBaseUrl, orgId, instanceId) {
+  const origin = getOrigin(apiBaseUrl);
+  const org = asTrimmedString(orgId);
+  const instance = asTrimmedString(instanceId);
+  if (!origin || !org || !instance) return '';
+  return `${origin}/console/automations/history/${encodeURIComponent(instance)}/details?limit=50&from=0&org=${encodeURIComponent(org)}`;
+}
+
 function getOrigin(baseUrl) {
   try {
     const u = new URL(String(baseUrl || ''));
@@ -68,5 +76,6 @@ module.exports = {
   buildAction1UpdatesConsoleUrl,
   buildAction1VulnerabilityConsoleUrl,
   buildAction1VulnerabilityListUrl,
+  buildAction1AutomationHistoryUrl,
   getOrigin
 };

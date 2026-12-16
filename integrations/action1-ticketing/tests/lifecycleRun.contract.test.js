@@ -675,23 +675,22 @@ async function runEndpointUpdatePayloadFormatsFriendlySlaAndUsesUpdatesConsoleLi
 
   assert.ok(rendered.details.includes('SLA Due Soon'), 'endpoint UPDATE details should render a user-friendly Due Soon label');
   assert.ok(!rendered.details.includes('DUE_SOON'), 'endpoint UPDATE details should not leak the normalized DUE_SOON enum');
-  assert.ok(rendered.details.includes('Action1 update:'), 'endpoint UPDATE details should point to the update console');
-  assert.ok(rendered.details.includes('/console/updates?'), 'endpoint UPDATE details should use the main Action1 updates console URL');
-  assert.ok(rendered.details.includes('https://app.na-2.action1.com/console/updates?'), 'endpoint UPDATE details should use the regional Action1 Console origin');
+  assert.ok(rendered.details.includes('Action1 endpoint:'), 'endpoint UPDATE details retain endpoint navigation');
+  assert.ok(!rendered.details.includes('Action1 update:'), 'endpoint UPDATE omits single-item header navigation');
+  assert.ok(!rendered.details.includes('/console/updates?'), 'individual update URLs live on their own list rows');
   assert.ok(!rendered.details.includes('https://app.action1.com/console/'), 'endpoint UPDATE details should not use the historical Action1 Console origin');
   assert.ok(!rendered.details.includes('/api/3.0/console/'), 'Console links should not include the Action1 API path');
   assert.ok(!rendered.details.includes('/console/updates/package-1~1.0.0/endpoints'), 'endpoint UPDATE details should not use the old package-version endpoints URL');
-  assert.ok(rendered.details.includes('limit=200'), 'endpoint UPDATE details should preserve the updates console page size');
-  assert.ok(rendered.details.includes('from=0'), 'endpoint UPDATE details should preserve the updates console offset');
-  assert.ok(rendered.details.includes('only_latest=yes'), 'endpoint UPDATE details should target latest updates');
-  assert.ok(rendered.details.includes('update_type=Regular+Updates%2CCritical+-+Non-Security%2CDefinition+Updates%2CFeature+Updates%2CSecurity+Updates%2CService+Packs%2CTools%2CUpdate+Rollups%2CUpgrades%2CUnknown'), 'endpoint UPDATE details should preserve the full Action1 update_type filter list');
-  assert.ok(rendered.details.includes('org=e1f36170-ae17-11f0-94b4-4bdbbcb1d790'), 'endpoint UPDATE details should include the Action1 org id exactly once');
-  assert.ok(!rendered.details.includes('org=e1f36170-ae17-11f0-94b4-4bdbbcb1d7900'), 'endpoint UPDATE details should not append an extra character to the org id');
-  assert.ok(rendered.details.includes('ent=no'), 'endpoint UPDATE details should preserve ent=no');
-  const endpointUpdatesLink = rendered.details.split(/\r?\n/).find((line) => line.startsWith('https://app.na-2.action1.com/console/updates?'));
-  assert.ok(endpointUpdatesLink, 'endpoint UPDATE details should include an Action1 updates URL');
-  assert.strictEqual(new URL(endpointUpdatesLink).searchParams.get('filter'), '2023-10 Update for Windows 11 for x64-based Systems (KB4023057)', 'endpoint UPDATE filter should parse to the original update name');
-  assert.ok(!rendered.details.includes('filter=BoxOne'), 'endpoint UPDATE details should not keep using the endpoint name as the filter');
+  const issueLink = rendered.action1Links.issues[0];
+  assert.ok(issueLink?.url.startsWith('https://app.na-2.action1.com/console/updates?'), 'endpoint UPDATE uses the regional Action1 Console origin');
+  const endpointUpdatesUrl = new URL(issueLink.url);
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('limit'), '200');
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('from'), '0');
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('only_latest'), 'yes');
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('update_type'), 'Regular Updates,Critical - Non-Security,Definition Updates,Feature Updates,Security Updates,Service Packs,Tools,Update Rollups,Upgrades,Unknown');
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('org'), 'e1f36170-ae17-11f0-94b4-4bdbbcb1d790');
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('ent'), 'no');
+  assert.strictEqual(endpointUpdatesUrl.searchParams.get('filter'), '2023-10 Update for Windows 11 for x64-based Systems (KB4023057)', 'endpoint UPDATE filter should parse to the original update name');
 }
 
 async function runGroupedUpdatePayloadFormatsFriendlySlaAndUsesUpdatesConsoleLinkTest() {

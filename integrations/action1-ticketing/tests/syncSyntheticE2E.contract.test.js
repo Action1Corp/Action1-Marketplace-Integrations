@@ -243,8 +243,10 @@ function expectedSignalPayload(signal, payload) {
   if (signal === 'VULNERABILITY') assert.match(payload.initialDescription, /CVE-2026-1234/);
   if (signal === 'UPDATE') {
     assert.match(payload.initialDescription, /Security Patch/);
-    const line = payload.initialDescription.match(/\[View missing update in Action1\]\((https:\/\/[^)]+)\)/)?.[1];
-    assert.ok(line, 'UPDATE ticket includes a descriptive regional Action1 Updates Console link');
+    assert.ok(!payload.initialDescription.includes('[View missing update in Action1]('), 'Per Endpoint UPDATE omits the single-item header link');
+    assert.ok(payload.initialDescription.includes('[View endpoint in Action1]('), 'Per Endpoint UPDATE preserves its endpoint link');
+    const line = payload.initialDescription.match(/- \[Security Patch\]\((https:\/\/[^)]+)\)/)?.[1];
+    assert.ok(line, 'UPDATE ticket links its displayed item to its filtered Action1 Updates view');
     const url = new URL(line);
     assert.strictEqual(url.origin, 'https://app.na-2.action1.com');
     assert.strictEqual(url.searchParams.get('org'), ORG_ID);

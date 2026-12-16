@@ -74,6 +74,12 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
     if (grouped && (line === 'Endpoint  Last Seen' || line === 'Endpoint  Status  Time  Description')) continue;
     if (grouped && endpointsWritten && isGroupedEndpointText(line, content.visibleImpactedEndpoints)) continue;
 
+    if (line.startsWith('- ')) {
+      const itemLink = content.action1Links?.issues?.[issueIndex++];
+      out.push(renderIssueLine(line.slice(2), itemLink, signalType));
+      continue;
+    }
+
     const field = line.match(/^([^:]+):\s*(.*)$/);
     if (field) {
       const label = field[1];
@@ -89,16 +95,6 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
         if (label === 'Signal' && signalType === 'VULNERABILITY' && links.problem?.url) {
           out.push(renderProblemLink(candidate, links.problem, signalType));
         }
-      }
-      continue;
-    }
-    if (line.startsWith('- ')) {
-      const itemText = line.slice(2);
-      if (signalType === 'VULNERABILITY' || signalType === 'UPDATE') {
-        const itemLink = content.action1Links?.issues?.[issueIndex++];
-        out.push(renderIssueLine(itemText, itemLink, signalType));
-      } else {
-        out.push(`- ${escapeMarkdownText(formatSignalDeadline(itemText, signalType))}`);
       }
       continue;
     }

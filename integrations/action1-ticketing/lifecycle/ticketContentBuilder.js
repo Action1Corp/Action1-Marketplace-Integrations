@@ -1,4 +1,4 @@
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl } = require('./action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl, buildAction1UpdatesConsoleUrl, buildAction1AutomationHistoryUrl } = require('./action1ConsoleUrls');
 const { formatRemediationStatusLabel } = require('./statusLabelFormatter');
 const { formatTicketTimestamp } = require('./timestampFormatter');
 
@@ -20,27 +20,17 @@ function buildTicketContentFromCandidate(input = {}) {
   const detailsLines = [];
   const matches = Array.isArray(candidate?.signal?.matchedItemsPreview) ? candidate.signal.matchedItemsPreview : [];
   const matchedCount = Number(candidate?.signal?.matchedCount || 0);
-  const primaryUpdateName = signalType === 'UPDATE' ? derivePrimaryUpdateName(matches) : '';
-  const primaryUpdateUrl = signalType === 'UPDATE'
-    ? buildAction1UpdatesConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, primaryUpdateName)
-    : '';
-  const action1Url = signalType === 'UPDATE'
-    ? primaryUpdateUrl ||
-      buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name)
-    : buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name);
   const endpointUrl = buildAction1EndpointUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, candidate?.endpoint?.id, candidate?.endpoint?.name);
   const primaryVulnerability = signalType === 'VULNERABILITY' ? sortTopItems(signalType, matches)[0] : null;
   const vulnerabilityId = asTrimmedString(primaryVulnerability?.id || primaryVulnerability?.cveId);
   const vulnerabilityUrl = buildAction1VulnerabilityConsoleUrl(input.action1BaseUrl, candidate?.routing?.action1OrgId, vulnerabilityId);
   const visibleIssues = sortTopItems(signalType, matches).slice(0, TOP_ITEM_LIMIT);
-  const action1Label = signalType === 'UPDATE' ? 'Action1 update:' : 'Action1 endpoint:';
-
   detailsLines.push(`Endpoint: ${endpointName}`);
   if (candidate?.endpoint?.os || candidate?.endpoint?.platform) detailsLines.push(`Platform details: OS ${orDash(candidate?.endpoint?.os)} | Platform ${orDash(candidate?.endpoint?.platform)}`);
   detailsLines.push(`Last seen: ${formatDateTimeMinute(candidate?.endpoint?.lastSeenAt) || '-'}`);
-  if (action1Url) {
-    detailsLines.push(action1Label);
-    detailsLines.push(action1Url);
+  if (endpointUrl) {
+    detailsLines.push('Action1 endpoint:');
+    detailsLines.push(endpointUrl);
     detailsLines.push('');
   }
   detailsLines.push(`Signal: ${signalTitle}`);
@@ -59,9 +49,7 @@ function buildTicketContentFromCandidate(input = {}) {
       endpoint: endpointUrl ? { url: endpointUrl } : null,
       problem: vulnerabilityUrl && (signalType !== 'VULNERABILITY' || visibleIssues.length === 1)
         ? { label: 'View vulnerability in Action1', url: vulnerabilityUrl }
-        : primaryUpdateUrl && signalType === 'UPDATE'
-          ? { label: 'View missing update in Action1', url: primaryUpdateUrl }
-          : null,
+        : null,
       issues: buildIndividualIssueLinks(signalType, visibleIssues, input.action1BaseUrl, candidate?.routing?.action1OrgId)
     },
     topItems: Math.min(matches.length, TOP_ITEM_LIMIT)
@@ -79,6 +67,13 @@ function buildIndividualIssueLinks(signalType, visibleIssues, action1BaseUrl, ac
     return visibleIssues.map((row) => {
       const name = toFriendlyPackageName(row?.packageName || row?.displayName || row?.id);
       return { label: name || '-', url: buildAction1UpdatesConsoleUrl(action1BaseUrl, action1OrgId, name) };
+    });
+  }
+  if (signalType === 'AUTOMATION_FAILED') {
+    return visibleIssues.map((row) => {
+      const instanceId = asTrimmedString(row?.instanceId || row?.automationInstanceId);
+      const label = asTrimmedString(row?.instanceName || row?.description || 'Automation') || 'Automation';
+      return { label, url: buildAction1AutomationHistoryUrl(action1BaseUrl, action1OrgId, instanceId) };
     });
   }
   return [];

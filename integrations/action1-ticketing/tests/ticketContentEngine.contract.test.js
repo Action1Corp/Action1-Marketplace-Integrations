@@ -83,10 +83,16 @@ function testVulnerabilityAndUpdateOrderingCapsAndLinks() {
     action1BaseUrl: baseUrl
   });
   assert(update.summary.startsWith('[Action1]'));
-  assert(update.details.includes('Action1 update:'));
-  assert(update.details.includes('/console/updates?'));
+  assert(update.details.includes('Action1 endpoint:'));
+  assert(!update.details.includes('Action1 update:'));
+  assert(!update.details.includes('/console/updates?'));
   assert(update.detailsHtml.includes('&lt;Pkg &amp; One&gt;'));
-  assert.strictEqual(update.action1Links.problem.label, 'View missing update in Action1');
+  assert.strictEqual(update.action1Links.problem, null, 'individual updates do not expose a single problem-level link');
+  assert.strictEqual(update.action1Links.issues.length, 1);
+  const updateIssueUrl = new URL(update.action1Links.issues[0].url);
+  assert.strictEqual(updateIssueUrl.pathname, '/console/updates');
+  assert.strictEqual(updateIssueUrl.searchParams.get('filter'), '<Pkg & One>');
+  assert.strictEqual(updateIssueUrl.searchParams.get('org'), 'org/1');
 }
 
 function testAutomationContentAndTitleCap() {
@@ -97,6 +103,15 @@ function testAutomationContentAndTitleCap() {
   assert.strictEqual(content.summary.length, 240, 'donor title cap remains 240 characters');
   assert(content.details.includes('Recent automation failures:'));
   assert(content.detailsHtml.includes('&lt;failed &amp; unsafe&gt;'));
+
+  const capped = buildTicketContentFromCandidate({
+    candidate: endpointCandidate('AUTOMATION_FAILED', { signal: { matchedCount: 12, matchedItemsPreview: Array.from({ length: 12 }, (_, index) => ({ instanceId: `instance-${index + 1}`, instanceName: `Automation ${index + 1}`, status: 'Error', failureTime: `2026-06-01_12-${String(index).padStart(2, '0')}-00` })) } }),
+    action1BaseUrl: baseUrl
+  });
+  assert.strictEqual(capped.topItems, 10);
+  assert.strictEqual(capped.action1Links.issues.length, 10, 'automation issue links use the same ten-row preview limit');
+  assert(capped.details.includes('Only the first 10 matching automation failures are shown'));
+  assert(!capped.details.includes('Automation 11 |'), 'rows beyond the existing cap stay hidden');
 }
 
 function testGroupedContentPreservesIdentityFactsOrderCapAndBranding() {

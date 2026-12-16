@@ -47,7 +47,7 @@ function testStandaloneSignalMarkdown() {
     assert(markdown.includes('**Endpoint:** Host \\[A\\] (prod)\\_\\*'), `${signalType} endpoint name is plain text with Markdown syntax protected`);
     assert.strictEqual((markdown.match(/\[View endpoint in Action1\]\(/g) || []).length, 1, `${signalType} has one descriptive endpoint link`);
     assert(!markdown.includes('[Host '), `${signalType} endpoint name is not itself a link`);
-    assert(markdown.includes(signalType === 'UPDATE' ? '[View missing update in Action1](' : '[View endpoint in Action1]('), `${signalType} Action1 link has descriptive text`);
+    assert(markdown.includes('[View endpoint in Action1]('), `${signalType} keeps the separate endpoint link`);
     assert(markdown.includes('**Action1 Organization:** Contoso \\[EU\\] (R&D)\\_\\*'), `${signalType} organization text protects Markdown syntax without escaping ordinary punctuation`);
     assert(markdown.includes('**Why this ticket was created**'), `${signalType} includes a bold section label`);
     assert(!/^#{1,3} /m.test(markdown), `${signalType} contains no Markdown heading syntax`);
@@ -63,7 +63,10 @@ function testStandaloneSignalMarkdown() {
       assert(markdown.includes('deadline Oct 20, 2026'));
     }
     if (signalType === 'UPDATE') assert(markdown.includes('deadline Feb 12, 2027'));
-    if (signalType === 'UPDATE') assert(markdown.includes('[View missing update in Action1]('));
+    if (signalType === 'UPDATE') {
+      assert(markdown.includes('- [Update \\[one\\] (x) \\*]('), 'the individual update name is linked');
+      assert(!markdown.includes('[View missing update in Action1]('), 'Per Endpoint UPDATE has no single problem-level link');
+    }
     assert(!markdown.includes('<strong>') && !markdown.includes('<a '), `${signalType} contains no raw HTML`);
   }
 }
@@ -185,6 +188,8 @@ function testPerEndpointIssueLinksStayAssociatedWithEachItem() {
     assert.strictEqual(url.searchParams.get('filter'), cve);
     assert.strictEqual(url.searchParams.get('org'), 'org/1');
   }
+  assert(vulnMarkdown.includes('CVSS 9.8') && vulnMarkdown.includes('CVSS 8.1'), 'linked CVE rows retain their severity evidence');
+  assert(!vulnMarkdown.includes('**- [CVE-'), 'CVE bullets are not converted into bold fields');
   assert(!vulnMarkdown.includes('[View vulnerability details in Action1]('), 'a single-CVE problem link is omitted when multiple CVEs are shown');
   assert.strictEqual((vulnMarkdown.match(/\[View endpoint in Action1\]\(/g) || []).length, 1);
 
@@ -197,6 +202,8 @@ function testPerEndpointIssueLinksStayAssociatedWithEachItem() {
   });
   const updateContent = buildTicketContentFromCandidate({ candidate: updateCandidate, action1BaseUrl: baseUrl });
   const updateMarkdown = renderConnectWiseMarkdown({ candidate: updateCandidate, content: updateContent });
+  assert(!updateContent.details.includes('Action1 update:'), 'Per Endpoint UPDATE has no single-item header navigation');
+  assert.strictEqual(updateContent.action1Links.problem, null, 'Per Endpoint UPDATE has no problem-level link');
   const updateRows = updateMarkdown.split('\n').filter((line) => line.startsWith('- [') && line.includes('/console/updates?'));
   assert.strictEqual(updateRows.length, 2, 'both displayed updates have separate linked rows');
   const updateFiltersByLabel = new Map();
@@ -212,6 +219,7 @@ function testPerEndpointIssueLinksStayAssociatedWithEachItem() {
   assert.strictEqual(updateFiltersByLabel.get('Update \\[A\\] & One'), 'Update [A] & One');
   assert.strictEqual(updateFiltersByLabel.get('Update B (Two)'), 'Update B (Two)');
   assert(updateMarkdown.includes('[View endpoint in Action1]('), 'the separate endpoint navigation link remains');
+  assert.strictEqual((updateMarkdown.match(/\[View missing update in Action1\]\(/g) || []).length, 0, 'the header does not retain a misleading single update link');
 
   const missingCandidate = candidate('UPDATE', { matchedCount: 1, matchedItemsPreview: [{ severity: 'Low' }] });
   const missingContent = buildTicketContentFromCandidate({ candidate: missingCandidate, action1BaseUrl: baseUrl });
@@ -220,9 +228,50 @@ function testPerEndpointIssueLinksStayAssociatedWithEachItem() {
   assert(!missingMarkdown.includes('[-]('), 'missing update identity does not produce a misleading issue link');
 }
 
+function testAutomationFailureRowsLinkByTheirOwnInstance() {
+  const singleCandidate = candidate('AUTOMATION_FAILED', {
+    matchedCount: 1,
+    matchedItemsPreview: [{ instanceId: 'instance-single', instanceName: 'Automation Single', failureTime: '2026-11-07_12-00-00', status: 'Error', actionName: 'Run', percentCompleted: 50, description: 'Run failed' }]
+  });
+  const singleContent = buildTicketContentFromCandidate({ candidate: singleCandidate, action1BaseUrl: baseUrl });
+  const singleMarkdown = renderConnectWiseMarkdown({ candidate: singleCandidate, content: singleContent });
+  assert(singleMarkdown.includes('- [Automation Single](https://app.eu.action1.com/console/automations/history/instance-single/details?limit=50&from=0&org=org%2F1)'));
+
+  const automationCandidate = candidate('AUTOMATION_FAILED', {
+    matchedCount: 4,
+    matchedItemsPreview: [
+      { instanceId: 'instance-a', instanceName: 'Automation A', failureTime: '2026-11-07_12-01-00', status: 'Error', actionName: 'Install', percentCompleted: 80, description: 'Install failed' },
+      { instanceId: 'instance-b', instanceName: 'Automation B', failureTime: '2026-11-07_12-05-00', status: 'Error', actionName: 'Restart', percentCompleted: 100, description: 'Restart failed' },
+      { instanceId: 'instance-b', instanceName: 'Automation B', failureTime: '2026-11-07_12-06-00', status: 'Error', actionName: 'Cleanup', percentCompleted: 60, description: 'Cleanup failed' },
+      { instanceName: 'Automation C', failureTime: '2026-11-07_12-09-00', status: 'Error', actionName: 'Scan', percentCompleted: 40, description: 'Scan failed' }
+    ]
+  });
+  const content = buildTicketContentFromCandidate({ candidate: automationCandidate, action1BaseUrl: baseUrl });
+  const markdown = renderConnectWiseMarkdown({ candidate: automationCandidate, content });
+  const rows = markdown.split('\n').filter((line) => line.startsWith('- '));
+  assert.strictEqual(rows.length, 4, 'all preview rows remain in source order');
+  assert(rows[0].startsWith('- [Automation A]('));
+  assert(rows[1].startsWith('- [Automation B]('));
+  assert(rows[2].startsWith('- [Automation B]('));
+  assert(rows[3].startsWith('- Automation C |'), 'a row without instanceId stays plain text');
+  const destinations = rows.slice(0, 3).map((row) => new URL(row.slice(row.indexOf('](') + 2, row.lastIndexOf(')'))));
+  assert.strictEqual(destinations[0].origin, 'https://app.eu.action1.com');
+  assert.strictEqual(destinations[0].pathname, '/console/automations/history/instance-a/details');
+  assert.strictEqual(destinations[0].searchParams.get('org'), 'org/1');
+  assert.strictEqual(destinations[1].pathname, '/console/automations/history/instance-b/details');
+  assert.strictEqual(destinations[2].href, destinations[1].href, 'rows sharing an instance ID share its detail destination');
+  assert(!markdown.includes('**- Automation'), 'automation list rows are not parsed as label/value fields');
+  assert(markdown.includes('Nov 7, 2026, 12:01 | status Error | action Install | completion 80% | Install failed'));
+  assert(markdown.includes('Nov 7, 2026, 12:05 | status Error | action Restart | completion 100% | Restart failed'));
+  assert(markdown.includes('Nov 7, 2026, 12:06 | status Error | action Cleanup | completion 60% | Cleanup failed'));
+  assert.strictEqual((markdown.match(/\[View endpoint in Action1\]\(/g) || []).length, 1, 'the separate endpoint link remains unique');
+  assert(!markdown.includes('View automations in Action1'), 'no generic automation link is introduced');
+}
+
 testTimestampFormatting();
 testStandaloneSignalMarkdown();
 testGroupedMarkdownLinksAndTimestamp();
 testEscapingAndUrlSafety();
 testPerEndpointIssueLinksStayAssociatedWithEachItem();
+testAutomationFailureRowsLinkByTheirOwnInstance();
 process.stdout.write('ConnectWise Markdown renderer contract tests passed.\n');

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl } = require('../lifecycle/action1ConsoleUrls');
+const { buildAction1EndpointUrl, buildAction1UpdatesConsoleUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl, buildAction1AutomationHistoryUrl } = require('../lifecycle/action1ConsoleUrls');
 
 function run() {
   const baseUrl = 'https://app.na-2.action1.com/api/3.0/';
@@ -40,6 +40,13 @@ function run() {
   const encodedVulnerabilityListUrl = new URL(buildAction1VulnerabilityListUrl(baseUrl, 'org/a&b', 'CVE 2026/110161'));
   assert.strictEqual(encodedVulnerabilityListUrl.searchParams.get('org'), 'org/a&b');
   assert.strictEqual(encodedVulnerabilityListUrl.searchParams.get('filter'), 'CVE 2026/110161', 'CVE filter is encoded exactly once');
+
+  const automationHistoryUrl = new URL(buildAction1AutomationHistoryUrl(baseUrl, 'org/a&b', 'instance/a&b'));
+  assert.strictEqual(automationHistoryUrl.origin, 'https://app.na-2.action1.com');
+  assert.strictEqual(automationHistoryUrl.pathname, '/console/automations/history/instance%2Fa%26b/details');
+  assert.strictEqual(automationHistoryUrl.searchParams.get('org'), 'org/a&b');
+  assert.strictEqual(automationHistoryUrl.searchParams.get('limit'), '50');
+  assert.strictEqual(automationHistoryUrl.searchParams.get('from'), '0');
 }
 
 try {

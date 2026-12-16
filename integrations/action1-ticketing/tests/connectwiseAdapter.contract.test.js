@@ -73,7 +73,7 @@ async function run() {
     identity: { signalType: 'AUTOMATION_FAILED' },
     endpoint: { id: 'ep-1', name: 'NYC-IT-WS-001', lastSeenAt: '2026-11-07_13-17-57' },
     routing: { action1OrgId: 'org/1', action1OrgName: 'Contoso' },
-    signal: { type: 'AUTOMATION_FAILED', matchedCount: 1, matchedItemsPreview: [{ instanceName: 'Job', status: 'Error', description: 'Install failed', failureTime: '2026-11-07_13-17-57' }] }
+    signal: { type: 'AUTOMATION_FAILED', matchedCount: 1, matchedItemsPreview: [{ instanceId: 'instance-create', instanceName: 'Job', status: 'Error', actionName: 'Install', percentCompleted: 80, description: 'Install failed', failureTime: '2026-11-07_13-17-57' }] }
   };
   const generatedContent = buildTicketContentFromCandidate({ candidate: generatedCandidate, action1BaseUrl: 'https://app.eu.action1.com/api/3.0/' });
   const prepared = await adapter.prepareTicket({
@@ -85,6 +85,9 @@ async function run() {
   assert(prepared.payload.initialDescription.includes('NYC-IT-WS-001'));
   assert(prepared.payload.initialDescription.includes('**Endpoint:** NYC-IT-WS-001'));
   assert(prepared.payload.initialDescription.includes('**Why this ticket was created**'));
+  assert(prepared.payload.initialDescription.includes('[Job](https://app.eu.action1.com/console/automations/history/instance-create/details?limit=50&from=0&org=org%2F1)'), 'CREATE includes the per-instance automation link');
+  assert(prepared.payload.initialDescription.includes('Nov 7, 2026, 13:17 | status Error | action Install | completion 80% | Install failed'));
+  assert(!prepared.payload.initialDescription.includes('**- Job'));
   assert(!prepared.payload.initialDescription.includes('NYC\\-IT\\-WS\\-001'));
   assert(!prepared.payload.initialDescription.includes('## '));
   assert(!prepared.payload.initialDescription.includes('<strong>') && !prepared.payload.initialDescription.includes('<a '), 'ConnectWise CREATE sends Markdown without raw HTML');

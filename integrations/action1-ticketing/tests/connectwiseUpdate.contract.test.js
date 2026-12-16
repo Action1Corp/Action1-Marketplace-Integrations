@@ -241,6 +241,41 @@ async function run() {
   assert.strictEqual(generatedAppendCalls.find((call) => call.method === 'PATCH' && new URL(call.url).pathname.endsWith('/service/tickets/123')).data[0].value, generatedPrepared.payload.summary, 'Append writes the approved shared Summary before appending');
   assert.strictEqual(generatedAppendCalls.find((call) => call.method === 'POST' && new URL(call.url).pathname.endsWith('/notes')).data.text, generatedDescription, 'Append sends the production-rendered Markdown');
 
+  const perEndpointUpdateCandidate = {
+    identity: { signalType: 'UPDATE' },
+    endpoint: { id: 'ep-updates', name: 'NYC-IT-WS-001', lastSeenAt: '2026-11-07_13-17-57' },
+    routing: { action1OrgId: 'org-1', action1OrgName: 'Acme' },
+    signal: { type: 'UPDATE', matchedCount: 2, matchedItemsPreview: [
+      { id: 'pkg-edge:latest', packageName: 'Microsoft Edge', version: 'Latest', severity: 'Critical', remediationStatus: 'Overdue' },
+      { id: 'pkg-vmware:13.1.10.0', packageName: 'VMware Tools', version: '13.1.10.0', severity: 'Moderate', remediationStatus: 'Overdue' }
+    ] }
+  };
+  const perEndpointUpdateContent = buildTicketContentFromCandidate({ candidate: perEndpointUpdateCandidate, action1BaseUrl: 'https://app.na-2.action1.com/api/3.0/' });
+  const perEndpointUpdatePrepared = await adapter.prepareTicket({ input: { candidate: perEndpointUpdateCandidate, content: perEndpointUpdateContent, effectiveRoute: { destinationId: '42' } }, connection: generatedConnection });
+  for (const mode of ['replace-original-description', 'append-new-note']) {
+    const calls = [];
+    const modeConnection = { ...generatedConnection, TicketingProvider_connectwise_psa_TicketContentUpdateMode: mode };
+    const modeTransport = async (options) => {
+      calls.push(options);
+      const url = new URL(options.url);
+      if (url.pathname.endsWith('/service/tickets/123') && options.method === 'PATCH') return { status: 200, data: ticket({ summary: options.data[0].value }) };
+      if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket() };
+      if (url.pathname.endsWith('/service/tickets/123/notes') && options.method === 'GET') return { status: 200, data: [note()] };
+      if (url.pathname.endsWith('/service/tickets/123/notes') && options.method === 'POST') return { status: 201, data: { id: 100, text: options.data.text, internalAnalysisFlag: true } };
+      if (url.pathname.endsWith('/service/tickets/123/notes/8')) return { status: 200, data: { id: 8, text: options.data[0].value } };
+      if (url.pathname.endsWith('/company/companies/42')) return { status: 200, data: { id: 42, status: { id: 2 } } };
+      if (url.pathname.endsWith('/company/companies/statuses')) return { status: 200, data: [{ id: 2, disallowSavingFlag: false }] };
+      throw new Error(`Unexpected ${mode} issue-link request ${options.method} ${url.pathname}`);
+    };
+    await adapter.updateTicket({ input: input({ preparedTicket: perEndpointUpdatePrepared.payload }), connection: modeConnection, transport: modeTransport });
+    const noteWrite = mode === 'replace-original-description'
+      ? calls.find((call) => call.method === 'PATCH' && new URL(call.url).pathname.endsWith('/notes/8'))?.data[0].value
+      : calls.find((call) => call.method === 'POST' && new URL(call.url).pathname.endsWith('/notes'))?.data.text;
+    assert.strictEqual(noteWrite, perEndpointUpdatePrepared.payload.initialDescription, `${mode} uses the prepared per-item links`);
+    assert(noteWrite.includes('- [Microsoft Edge](') && noteWrite.includes('- [VMware Tools]('), `${mode} preserves separate update links`);
+    assert(!noteWrite.includes('[View missing update in Action1]('), `${mode} does not restore a single update header link`);
+  }
+
   let persistedSummary = 'Old summary';
   let persistedDescription = 'Old description';
   let firstPass = true;
