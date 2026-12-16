@@ -40,10 +40,13 @@ function testStandaloneSignalMarkdown() {
     const content = buildTicketContentFromCandidate({ candidate: data, action1BaseUrl: baseUrl });
     const markdown = renderConnectWiseMarkdown({ candidate: data, content });
     assert(markdown.startsWith('This ticket was created automatically by the Action1 Ticketing Connector.'), `${signalType} has the introductory sentence`);
-    assert(markdown.includes('**Endpoint:** [Host \\[A\\] \\(prod\\)\\_\\*]('), `${signalType} endpoint label and link are formatted safely`);
+    assert(markdown.includes('**Endpoint:** Host \\[A\\] (prod)\\_\\*'), `${signalType} endpoint name is plain text with Markdown syntax protected`);
+    assert.strictEqual((markdown.match(/\[View endpoint in Action1\]\(/g) || []).length, 1, `${signalType} has one descriptive endpoint link`);
+    assert(!markdown.includes('[Host '), `${signalType} endpoint name is not itself a link`);
     assert(markdown.includes(signalType === 'UPDATE' ? '[View missing update in Action1](' : '[View endpoint in Action1]('), `${signalType} Action1 link has descriptive text`);
-    assert(markdown.includes('**Action1 Organization:** Contoso \\[EU\\] \\(R&D\\)\\_\\*'), `${signalType} organization text is Markdown-escaped`);
-    assert(markdown.includes('## Why this ticket was created'), `${signalType} includes a section heading`);
+    assert(markdown.includes('**Action1 Organization:** Contoso \\[EU\\] (R&D)\\_\\*'), `${signalType} organization text protects Markdown syntax without escaping ordinary punctuation`);
+    assert(markdown.includes('**Why this ticket was created**'), `${signalType} includes a bold section label`);
+    assert(!/^#{1,3} /m.test(markdown), `${signalType} contains no Markdown heading syntax`);
     if (signalType === 'VULNERABILITY') assert(markdown.includes('[View vulnerability in Action1]('));
     if (signalType === 'UPDATE') assert(markdown.includes('[View missing update in Action1]('));
     assert(!markdown.includes('<strong>') && !markdown.includes('<a '), `${signalType} contains no raw HTML`);
@@ -58,15 +61,20 @@ function testGroupedMarkdownLinksAndTimestamp() {
     signal: { type: 'VULNERABILITY' },
     grouped: {
       issueMetadata: { cveId: 'CVE-2026-1234', cvssScore: 8.1, severity: 'High', remediationStatus: 'Overdue' },
-      impactedEndpointCount: 1,
-      impactedEndpoints: [{ endpointId: 'ep-1', endpointName: 'Host [A] (prod)_*', lastSeenAt: '2026-11-07_13-17-57' }]
+      impactedEndpointCount: 2,
+      impactedEndpoints: [
+        { endpointId: 'ep-1', endpointName: 'Host [A] (prod)_*', lastSeenAt: '2026-11-07_13-17-57' },
+        { endpointId: 'ep-2', endpointName: 'NYC-IT_WS-002 [Ops] (West)_é', lastSeenAt: '' }
+      ]
     }
   };
   const content = buildGroupedTicketContentFromCandidate({ candidate: groupedCandidate, action1BaseUrl: baseUrl });
   const markdown = renderConnectWiseMarkdown({ candidate: groupedCandidate, content });
   assert(markdown.includes('[View affected endpoints in Action1]('));
   assert(markdown.includes('[View vulnerability in Action1](') === false, 'grouped vulnerability uses its established affected-endpoints label');
-  assert(markdown.includes('- [Host \\[A\\] \\(prod\\)\\_\\*]('));
+  assert(markdown.includes('- [Host \\[A\\] (prod)\\_\\*]('));
+  assert(markdown.includes('- [NYC-IT\\_WS-002 \\[Ops\\] (West)\\_é]('), 'multiple grouped endpoints remain linked without escaping hyphens or parentheses');
+  assert(markdown.includes('Last seen: -'), 'a missing grouped timestamp remains safely represented');
   assert(markdown.includes('Last seen: Nov 7, 2026, 13:17'));
   assert(markdown.includes('**Affected endpoints**'));
   assert(!markdown.includes('2026-11-07_13-17-57'));
@@ -88,13 +96,49 @@ function testGroupedMarkdownLinksAndTimestamp() {
     const rendered = renderConnectWiseMarkdown({ candidate: grouped, content: groupedContent });
     const label = signalType === 'UPDATE' ? 'View missing update in Action1' : 'View automation run in Action1';
     assert(rendered.includes(`[${label}](`), `${signalType} grouped content has descriptive Action1 link`);
-    assert(rendered.includes('- [Host \\[A\\] \\(prod\\)\\_\\*]('), `${signalType} grouped content links impacted endpoints`);
+    assert(rendered.includes('- [Host \\[A\\] (prod)\\_\\*]('), `${signalType} grouped content links impacted endpoints`);
     assert(rendered.includes('Nov 7, 2026, 13:17'), `${signalType} grouped timestamps use the shared formatter`);
     assert(!rendered.includes('<a ') && !rendered.includes('<strong>'));
   }
 }
 
+function testEscapingAndUrlSafety() {
+  const data = candidate('OFFLINE', {
+    matchedCount: 1,
+    matchedItemsPreview: [],
+    candidate: { endpoint: { id: 'ep-1', name: 'NYC-IT-WS-001_é [prod] (A&B) *safe*', lastSeenAt: '2027-02-12_13-17-00' } }
+  });
+  const content = buildTicketContentFromCandidate({ candidate: data, action1BaseUrl: baseUrl });
+  const markdown = renderConnectWiseMarkdown({ candidate: data, content });
+  assert(markdown.includes('NYC-IT-WS-001'), 'hyphens remain literal in endpoint names');
+  const dateMarkdown = renderConnectWiseMarkdown({ content: { details: 'Deadline: 2027-02-12' } });
+  assert(dateMarkdown.includes('2027-02-12'), 'hyphens remain literal in ISO dates');
+  assert(markdown.includes('é'), 'Unicode is preserved');
+  assert(markdown.includes('(A&B)'), 'ordinary parentheses and ampersands remain literal');
+  assert(markdown.includes('\\_') && markdown.includes('\\*'), 'Markdown-significant underscore and asterisk characters remain escaped');
+  assert(!markdown.includes('NYC\\-') && !dateMarkdown.includes('2027\\-'), 'ordinary hyphens are never escaped');
+
+  const unsafeLabel = renderConnectWiseMarkdown({ content: {
+    details: 'Endpoint: [Injected](https://example.test)\\*literal*'
+  } });
+  assert(!unsafeLabel.includes('[Injected]('), 'plain field values cannot inject a Markdown link');
+
+  const unsafeDestination = renderConnectWiseMarkdown({ content: {
+    details: 'Action1 endpoint:',
+    action1Links: { endpoint: { url: 'javascript:alert(1)' } }
+  } });
+  assert(!unsafeDestination.includes(']('), 'non-HTTPS link destinations are rejected');
+
+  const safeUrl = 'https://app.eu.action1.com/console/endpoints?filter=Host%20%26%20One&org=org%2F1';
+  const safeLink = renderConnectWiseMarkdown({ content: {
+    details: 'Action1 endpoint:\n' + safeUrl,
+    action1Links: { endpoint: { url: safeUrl } }
+  } });
+  assert(safeLink.includes(`[View endpoint in Action1](${safeUrl})`), 'valid HTTPS destinations remain intact without double encoding');
+}
+
 testTimestampFormatting();
 testStandaloneSignalMarkdown();
 testGroupedMarkdownLinksAndTimestamp();
+testEscapingAndUrlSafety();
 process.stdout.write('ConnectWise Markdown renderer contract tests passed.\n');

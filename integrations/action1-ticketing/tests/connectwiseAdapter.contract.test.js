@@ -2,6 +2,7 @@ const assert = require('assert');
 const { PROVIDER_ADAPTER_OPERATIONS } = require('../providerAdapterContract');
 const { createConnectWiseAdapter } = require('../providers/connectwisePsaAdapter');
 const { createProviderDispatcher, PROVIDER_REGISTRY, resolveProvider } = require('../providerRegistry');
+const { buildTicketContentFromCandidate } = require('../lifecycle/ticketContentBuilder');
 
 function createConnection() {
   return {
@@ -67,16 +68,24 @@ async function run() {
     TicketingProvider_connectwise_psa_InitialStatusId: '2',
     TicketingProvider_connectwise_psa_TicketTypeId: '3'
   };
+  const generatedCandidate = {
+    identity: { signalType: 'AUTOMATION_FAILED' },
+    endpoint: { id: 'ep-1', name: 'NYC-IT-WS-001', lastSeenAt: '2026-11-07_13-17-57' },
+    routing: { action1OrgId: 'org/1', action1OrgName: 'Contoso' },
+    signal: { type: 'AUTOMATION_FAILED', matchedCount: 1, matchedItemsPreview: [{ instanceName: 'Job', status: 'Error', description: 'Install failed', failureTime: '2026-11-07_13-17-57' }] }
+  };
+  const generatedContent = buildTicketContentFromCandidate({ candidate: generatedCandidate, action1BaseUrl: 'https://app.eu.action1.com/api/3.0/' });
   const prepared = await adapter.prepareTicket({
-    input: {
-      candidate: { identity: { signalType: 'AUTOMATION_FAILED' } },
-      content: { summary: 'Automation failed', details: 'Generated description', detailsHtml: '<strong>HTML must not be sent</strong>' },
-      route: { destinationId: '42' }
-    }, connection: cwConnection
+    input: { candidate: generatedCandidate, content: { ...generatedContent, detailsHtml: '<strong>HTML must not be sent</strong>' }, route: { destinationId: '42' } },
+    connection: cwConnection
   });
-  assert.strictEqual(prepared.payload.summary, 'Automation failed');
+  assert(prepared.payload.summary.startsWith('[Action1] NYC-IT-WS-001'));
   assert(prepared.payload.initialDescription.startsWith('This ticket was created automatically by the Action1 Ticketing Connector.'));
-  assert(prepared.payload.initialDescription.includes('Generated description'));
+  assert(prepared.payload.initialDescription.includes('NYC-IT-WS-001'));
+  assert(prepared.payload.initialDescription.includes('**Endpoint:** NYC-IT-WS-001'));
+  assert(prepared.payload.initialDescription.includes('**Why this ticket was created**'));
+  assert(!prepared.payload.initialDescription.includes('NYC\\-IT\\-WS\\-001'));
+  assert(!prepared.payload.initialDescription.includes('## '));
   assert(!prepared.payload.initialDescription.includes('<strong>') && !prepared.payload.initialDescription.includes('<a '), 'ConnectWise CREATE sends Markdown without raw HTML');
   assert(!prepared.payload.initialDescription.includes('HTML must not be sent'), 'ConnectWise serialization ignores the shared HTML representation');
   assert.strictEqual(prepared.payload.externalXRef, 'Action1:AUTOMATION_FAILED');
@@ -111,6 +120,7 @@ async function run() {
   assert.deepStrictEqual(created.externalTicketRef, { id: '987', displayId: '987' });
   assert.strictEqual(createCalls.filter((call) => call.method === 'POST').length, 1);
   const createRequest = createCalls.find((call) => call.method === 'POST');
+  assert.strictEqual(createRequest.data.initialDescription, prepared.payload.initialDescription, 'CREATE sends the production-rendered Markdown');
   assert.strictEqual(createRequest.data.processNotifications, undefined, 'provider does not manage or suppress notifications');
   let deniedPostCount = 0;
   const ineligible = await adapter.createTicket({ input: { preparedTicket: prepared.payload }, connection: cwConnection, transport: async (options) => {

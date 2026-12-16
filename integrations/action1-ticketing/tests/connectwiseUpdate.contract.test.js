@@ -5,6 +5,7 @@ const { createConnectWiseAdapter } = require('../providers/connectwisePsaAdapter
 const { createProviderDispatcher } = require('../providerRegistry');
 const { PROVIDER_REGISTRY } = require('../providerRegistry');
 const { createLifecycleWriteOrchestrator } = require('../lifecycle/lifecycleWriteOrchestrator');
+const { buildTicketContentFromCandidate } = require('../lifecycle/ticketContentBuilder');
 
 const adapter = createConnectWiseAdapter();
 const dispatcher = createProviderDispatcher(PROVIDER_REGISTRY);
@@ -181,6 +182,53 @@ async function run() {
   const malformedError = await adapter.updateTicket({ input: input(), connection, transport: malformedSuccess.transport }).then(() => null, (error) => error);
   assert(malformedError?.ambiguous, 'malformed successful response is not treated as confirmed');
   assert.strictEqual(malformedSuccess.calls.filter((call) => call.method === 'PATCH').length, 1);
+
+  const generatedCandidate = {
+    identity: { signalType: 'OFFLINE' },
+    endpoint: { id: 'ep-1', name: 'NYC-IT-WS-001', lastSeenAt: '2026-11-07_13-17-57' },
+    routing: { action1OrgId: 'org-1', action1OrgName: 'Acme' },
+    signal: { type: 'OFFLINE', reason: 'offline threshold met', matchedCount: 1, matchedItemsPreview: [], details: { thresholdDays: 7 } }
+  };
+  const generatedConnection = {
+    ...connection,
+    TicketingProvider_connectwise_psa_ServiceBoardId: '1',
+    TicketingProvider_connectwise_psa_InitialStatusId: '2',
+    TicketingProvider_connectwise_psa_TicketTypeId: '3'
+  };
+  const generatedContent = buildTicketContentFromCandidate({ candidate: generatedCandidate, action1BaseUrl: 'https://app.na-2.action1.com/api/3.0/' });
+  const generatedPrepared = await adapter.prepareTicket({ input: { candidate: generatedCandidate, content: generatedContent, effectiveRoute: { destinationId: '42' } }, connection: generatedConnection });
+  const generatedDescription = generatedPrepared.payload.initialDescription;
+  assert(generatedDescription.includes('**Endpoint:** NYC-IT-WS-001'));
+  assert(generatedDescription.includes('**Why this ticket was created**'));
+  assert(!generatedDescription.includes('NYC\\-IT\\-WS\\-001') && !generatedDescription.includes('## '));
+
+  const generatedReplaceCalls = [];
+  const generatedReplaceTransport = async (options) => {
+    generatedReplaceCalls.push(options);
+    const url = new URL(options.url);
+    if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket({ summary: generatedPrepared.payload.summary }) };
+    if (url.pathname.endsWith('/service/tickets/123/notes')) return { status: 200, data: [note({ text: 'old description' })] };
+    if (url.pathname.endsWith('/service/tickets/123/notes/8')) return { status: 200, data: { id: 8, text: options.data[0].value } };
+    if (url.pathname.endsWith('/company/companies/42')) return { status: 200, data: { id: 42, status: { id: 2 } } };
+    if (url.pathname.endsWith('/company/companies/statuses')) return { status: 200, data: [{ id: 2, disallowSavingFlag: false }] };
+    throw new Error(`Unexpected generated Replace request ${options.method} ${url.pathname}`);
+  };
+  await adapter.updateTicket({ input: input({ preparedTicket: generatedPrepared.payload }), connection: generatedConnection, transport: generatedReplaceTransport });
+  assert.strictEqual(generatedReplaceCalls.find((call) => call.method === 'PATCH').data[0].value, generatedDescription, 'Replace sends the production-rendered Markdown');
+
+  const generatedAppendConnection = { ...generatedConnection, TicketingProvider_connectwise_psa_TicketContentUpdateMode: 'append-new-note' };
+  const generatedAppendCalls = [];
+  const generatedAppendTransport = async (options) => {
+    generatedAppendCalls.push(options);
+    const url = new URL(options.url);
+    if (url.pathname.endsWith('/service/tickets/123')) return { status: 200, data: ticket({ summary: generatedPrepared.payload.summary }) };
+    if (url.pathname.endsWith('/service/tickets/123/notes') && options.method === 'POST') return { status: 201, data: { id: 99, text: options.data.text, internalAnalysisFlag: true } };
+    if (url.pathname.endsWith('/company/companies/42')) return { status: 200, data: { id: 42, status: { id: 2 } } };
+    if (url.pathname.endsWith('/company/companies/statuses')) return { status: 200, data: [{ id: 2, disallowSavingFlag: false }] };
+    throw new Error(`Unexpected generated Append request ${options.method} ${url.pathname}`);
+  };
+  await adapter.updateTicket({ input: input({ preparedTicket: generatedPrepared.payload }), connection: generatedAppendConnection, transport: generatedAppendTransport });
+  assert.strictEqual(generatedAppendCalls.find((call) => call.method === 'POST' && new URL(call.url).pathname.endsWith('/notes')).data.text, generatedDescription, 'Append sends the production-rendered Markdown');
 
   let persistedSummary = 'Old summary';
   let persistedDescription = 'Old description';

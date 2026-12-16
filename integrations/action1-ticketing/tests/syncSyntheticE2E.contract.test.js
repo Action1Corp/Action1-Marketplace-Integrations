@@ -743,9 +743,12 @@ async function run() {
   assert.deepStrictEqual(post.body.type, { id: 3 });
   assert.strictEqual(post.body.externalXRef, 'Action1:REBOOT_REQUIRED');
   assert.ok(post.body.summary.includes(endpointName), 'summary contains the Action1 endpoint name');
-  assert.ok(post.body.initialDescription.includes('**Endpoint:** [Workstation & One]('), 'Markdown makes the endpoint name clickable');
+  assert.ok(post.body.initialDescription.includes('**Endpoint:** Workstation & One'), 'individual endpoint name is plain text');
+  assert.strictEqual((post.body.initialDescription.match(/\[View endpoint in Action1\]\(/g) || []).length, 1, 'individual ticket has one separate descriptive endpoint link');
+  assert.ok(!post.body.initialDescription.includes('[Workstation & One]('), 'individual endpoint name is not a duplicate link');
   assert.ok(post.body.initialDescription.includes('**Action1 Organization:** Contoso Manufacturing'));
-  assert.ok(post.body.initialDescription.includes('## Why this ticket was created'));
+  assert.ok(post.body.initialDescription.includes('**Why this ticket was created**'));
+  assert.ok(!/^#{1,3} /m.test(post.body.initialDescription), 'ConnectWise description contains no unsupported Markdown headings');
   assert.ok(post.body.initialDescription.includes('Contoso Manufacturing'), 'description identifies the Action1 organization');
   assert.ok(post.body.initialDescription.includes('**Reboot status in Action1:** Required'), 'description contains qualifying signal evidence');
   const action1Link = post.body.initialDescription.match(/\]\((https:\/\/[^)]+)\)/)?.[1];

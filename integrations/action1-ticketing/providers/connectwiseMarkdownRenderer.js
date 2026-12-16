@@ -10,6 +10,7 @@ const SECTION_HEADINGS = new Set([
   'Top missing update items:',
   'Recent automation failures:'
 ]);
+const MARKDOWN_TEXT_SPECIALS = new Set(['\\', '`', '*', '_', '[', ']']);
 
 function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
   const lines = String(content.details || '').split(/\r?\n/);
@@ -36,7 +37,7 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
     if (/^https?:\/\//i.test(line)) continue;
 
     if (SECTION_HEADINGS.has(line)) {
-      out.push(`## ${escapeMarkdownText(line.slice(0, -1))}`);
+      out.push(`**${escapeMarkdownText(line.slice(0, -1))}**`);
       continue;
     }
     if (line === 'Action1 endpoint:' || line === 'Action1 update:') {
@@ -46,6 +47,9 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
         : 'View endpoint in Action1';
       const url = line === 'Action1 update:' ? problem?.url : links.endpoint?.url;
       if (url) out.push(markdownLink(label, url));
+      if (line === 'Action1 update:' && links.endpoint?.url) {
+        out.push(markdownLink('View endpoint in Action1', links.endpoint.url));
+      }
       skipNextUrl = true;
       continue;
     }
@@ -72,8 +76,8 @@ function renderConnectWiseMarkdown({ candidate = {}, content = {} } = {}) {
     if (field) {
       const label = field[1];
       const value = field[2];
-      if (label === 'Endpoint' && links.endpoint?.url) {
-        out.push(`**Endpoint:** ${markdownLink(value, links.endpoint.url)}`);
+      if (label === 'Endpoint') {
+        out.push(`**Endpoint:** ${escapeMarkdownText(value)}`);
       } else if (label === 'Last seen') {
         out.push(`**Last seen:** ${escapeMarkdownText(formatTicketTimestamp(value))}`);
       } else {
@@ -131,7 +135,9 @@ function safeHttpsUrl(value) {
 }
 
 function escapeMarkdownText(value) {
-  return String(value ?? '').replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}\[\]()#+.!|>~-]/g, '\\$&');
+  return [...String(value ?? '').replace(/[\r\n]+/g, ' ')]
+    .map((character) => MARKDOWN_TEXT_SPECIALS.has(character) ? `\\${character}` : character)
+    .join('');
 }
 
 module.exports = { renderConnectWiseMarkdown, escapeMarkdownText };
