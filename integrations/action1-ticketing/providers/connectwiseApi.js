@@ -53,7 +53,7 @@ function createConnectWiseApi({ clientId }) {
     async request({ transport, connection, method = 'GET', path, query, headers: requestHeaders = {}, body, signal, logger, connectionTest = false, providerId = 'connectwise-psa', purpose = connectionTest ? 'test-connection' : 'unspecified' } = {}) {
       const startedAt = Date.now();
       const route = routeTemplate(path);
-      const logRequest = async ({ statusCode, succeeded, category, failureStage } = {}) => {
+      const logRequest = async ({ statusCode, succeeded, category, failureStage, field, validationMessage } = {}) => {
         if (!logger) return;
         const event = connectionTest ? 'ConnectWise Test Connection probe' : 'ConnectWise API request';
         const entry = {
@@ -66,7 +66,9 @@ function createConnectWiseApi({ clientId }) {
           outcome: succeeded ? 'succeeded' : 'failed',
           durationMs: Math.max(0, Date.now() - startedAt),
           ...(category ? { category } : {}),
-          ...(failureStage ? { failureStage } : {})
+          ...(failureStage ? { failureStage } : {}),
+          ...(field ? { field } : {}),
+          ...(validationMessage ? { validationMessage } : {})
         };
         try {
           if (succeeded && typeof logger.info === 'function') await logger.info(event, entry);
@@ -95,17 +97,17 @@ function createConnectWiseApi({ clientId }) {
           ...(body !== undefined ? { data: body } : {})
         };
         const raw = typeof transport === 'function' ? await transport(options) : await transport.request(options);
-        const normalized = normalizeResponse(raw, options.method);
+        const normalized = normalizeResponse(raw, options.method, purpose, path);
         if (hasInvalidJsonPayload(raw)) await logRequest({ statusCode: normalized.statusCode, succeeded: false, category: 'invalid_json', failureStage: 'response-parsing' });
         else await logRequest({ statusCode: normalized.statusCode, succeeded: true });
         return normalized;
       } catch (error) {
         if (String(error?.code || '').startsWith('CONNECTWISE_')) {
-          await logRequest({ statusCode: error.statusCode, succeeded: false, category: diagnosticCategory(error), failureStage: diagnosticStage(error) });
+          await logRequest({ statusCode: error.statusCode, succeeded: false, category: diagnosticCategory(error), failureStage: diagnosticStage(error), field: error.diagnostic?.field, validationMessage: error.diagnostic?.message });
           throw error;
         }
-        const classified = classifyError(normalizeError(error));
-        await logRequest({ statusCode: classified.statusCode, succeeded: false, category: diagnosticCategory(error, classified), failureStage: diagnosticStage(error, classified) });
+        const classified = classifyError({ ...normalizeError(error), operation: purpose, method: String(method).toUpperCase(), path });
+        await logRequest({ statusCode: classified.statusCode, succeeded: false, category: diagnosticCategory(error, classified), failureStage: diagnosticStage(error, classified), field: classified.diagnostic?.field, validationMessage: classified.diagnostic?.message });
         throw classified;
       }
     }
@@ -131,9 +133,11 @@ function diagnosticCategory(original, classified = original) {
   const code = String(original?.code || classified?.code || '');
   if (/ETIMEDOUT|TIMEOUT|TIMED_OUT/i.test(code)) return 'timeout';
   if (/JSON/i.test(code)) return 'invalid_json';
+  if (classified?.diagnostic?.category) return classified.diagnostic.category;
   if (code === 'CONNECTWISE_AUTHENTICATION_FAILED') return 'authentication';
   if (code === 'CONNECTWISE_PERMISSION_DENIED') return 'authorization';
   if (code === 'CONNECTWISE_RATE_LIMITED') return 'rate_limit';
+  if (code === 'CONNECTWISE_VALIDATION_ERROR') return 'validation';
   if (code === 'CONNECTWISE_SERVICE_ERROR') return 'http_5xx';
   if (code === 'CONNECTWISE_HTTP_ERROR') return 'http_error';
   if (code === 'CONNECTWISE_REQUEST_INVALID') return 'request_construction';
@@ -162,12 +166,12 @@ function parsePayload(value) {
   try { return JSON.parse(value); } catch { return value; }
 }
 
-function normalizeResponse(response, method) {
+function normalizeResponse(response, method, operation, path) {
   const raw = response || {};
   const statusCode = Number(raw.statusCode ?? raw.status ?? 200);
   const headers = raw.headers ?? raw.responseHeaders ?? {};
   const data = parsePayload(raw.data ?? raw.payload ?? raw.body ?? raw.json);
-  if (statusCode < 200 || statusCode >= 300) throw classifyError({ statusCode, data });
+  if (statusCode < 200 || statusCode >= 300) throw classifyError({ statusCode, data, operation, method, path });
   return { statusCode, headers: headers && typeof headers === 'object' ? headers : {}, data, ...(method === 'HEAD' ? {} : {}) };
 }
 
@@ -177,28 +181,62 @@ function normalizeError(error) {
     statusCode: Number(response.statusCode ?? response.status ?? 0),
     headers: response.headers ?? response.responseHeaders ?? {},
     data: parsePayload(response.data ?? response.payload ?? response.body ?? response.json),
-    code: String(error?.code || response.code || '')
+    code: String(error?.code || response.code || ''),
+    operation: String(error?.operation || '')
   };
 }
 
 function classifyError(error = {}) {
   const statusCode = Number(error.statusCode || 0);
+  const validation = statusCode === 400 && error.method === 'POST' && error.path === '/service/tickets' && error.operation === 'createTicket'
+    ? parseValidationDiagnostic(error.data, error.operation) : null;
+  if (validation) return safeError('CONNECTWISE_VALIDATION_ERROR', 'ConnectWise rejected the ticket because one or more fields failed validation.', statusCode, validation);
   const bodyText = typeof error.data === 'string' ? error.data : JSON.stringify(error.data || {});
   if (statusCode === 401 || (statusCode === 400 && /invalid\s*token|not.?authenticated|authentication failed|invalid credentials/i.test(bodyText))) {
-    return safeError('CONNECTWISE_AUTHENTICATION_FAILED', 'ConnectWise rejected the credentials. Check the PSA Company ID and API keys.', statusCode);
+    return safeError('CONNECTWISE_AUTHENTICATION_FAILED', 'ConnectWise rejected the credentials. Check the PSA Company ID and API keys.', statusCode, makeDiagnostic(statusCode, 'authentication', error.operation));
   }
   if (statusCode === 403 || (statusCode === 400 && /unauthorized|not authorized|permission|security/i.test(bodyText))) {
-    return safeError('CONNECTWISE_PERMISSION_DENIED', 'ConnectWise denied access. Check the API Member permissions and company eligibility.', statusCode);
+    return safeError('CONNECTWISE_PERMISSION_DENIED', 'ConnectWise denied access. Check the API Member permissions and company eligibility.', statusCode, makeDiagnostic(statusCode, 'authorization', error.operation));
   }
-  if (statusCode === 404) return safeError('CONNECTWISE_HTTP_ERROR', 'ConnectWise could not find the requested resource.', statusCode);
-  if (statusCode === 429) return safeError('CONNECTWISE_RATE_LIMITED', 'ConnectWise is temporarily limiting requests. Try again later.', statusCode);
-  if (statusCode >= 500) return safeError('CONNECTWISE_SERVICE_ERROR', 'ConnectWise is temporarily unavailable.', statusCode);
-  if (statusCode) return safeError('CONNECTWISE_HTTP_ERROR', 'The ConnectWise request failed.', statusCode);
-  return safeError('CONNECTWISE_NETWORK_ERROR', 'The ConnectWise service could not be reached. Check the server address and network connection.');
+  if (statusCode === 404) return safeError('CONNECTWISE_HTTP_ERROR', 'ConnectWise could not find the requested resource.', statusCode, makeDiagnostic(statusCode, 'http_error', error.operation));
+  if (statusCode === 429) return safeError('CONNECTWISE_RATE_LIMITED', 'ConnectWise is temporarily limiting requests. Try again later.', statusCode, makeDiagnostic(statusCode, 'rate_limit', error.operation));
+  if (statusCode >= 500) return safeError('CONNECTWISE_SERVICE_ERROR', 'ConnectWise is temporarily unavailable.', statusCode, makeDiagnostic(statusCode, 'http_5xx', error.operation));
+  if (statusCode) return safeError('CONNECTWISE_HTTP_ERROR', 'The ConnectWise request failed.', statusCode, makeDiagnostic(statusCode, 'http_error', error.operation));
+  return safeError('CONNECTWISE_NETWORK_ERROR', 'The ConnectWise service could not be reached. Check the server address and network connection.', undefined, makeDiagnostic(0, 'network', error.operation));
 }
 
-function safeError(code, message, statusCode) {
-  return Object.assign(new Error(message), { code, ...(statusCode ? { statusCode } : {}) });
+const SAFE_VALIDATION_CODES = new Set(['NotFound', 'MissingRequiredField', 'Security']);
+const SAFE_VALIDATION_FIELDS = new Set(['board', 'status/id', 'type/id', 'summary', 'company/id']);
+const SUSPICIOUS_VALIDATION_TEXT = /(?:secret|token|authorization|bearer|password|api.?key|cookie|ticket description|internal note|private.?key)/i;
+
+function parseValidationDiagnostic(data, operation) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.code !== 'InvalidObject' || !Array.isArray(data.errors)) return null;
+  const item = data.errors.find((row) => row && typeof row === 'object'
+    && SAFE_VALIDATION_CODES.has(row.code) && SAFE_VALIDATION_FIELDS.has(row.field)
+    && row.resource === 'ticket' && isSafeValidationMessage(row.message, row.code, row.field));
+  if (!item) return null;
+  return { ...makeDiagnostic(400, 'validation', operation), field: item.field, message: item.message.trim().slice(0, 180) };
+}
+
+function isSafeValidationMessage(value, code, field) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 180
+    || /[\u0000-\u001f\u007f]/.test(value) || SUSPICIOUS_VALIDATION_TEXT.test(value)) return false;
+  const message = value.trim();
+  if (code === 'NotFound' && field === 'board') return message === 'Cannot find default team for board specified';
+  if (code === 'NotFound' && field === 'status/id') return /^Service Status \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (code === 'NotFound' && field === 'type/id') return /^Service Type \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (code === 'MissingRequiredField' && field === 'summary') return /^The summary field is required\.?$/i.test(message);
+  if (code === 'Security' && field === 'company/id') return /^This company is in a status that does not allow saving Service Ticket\.?$/i.test(message);
+  return false;
+}
+
+function makeDiagnostic(statusCode, category, operation) {
+  const safeOperation = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(String(operation || '')) ? String(operation) : 'providerRequest';
+  return { providerId: 'connectwise-psa', category, ...(statusCode ? { statusCode } : {}), operation: safeOperation };
+}
+
+function safeError(code, message, statusCode, diagnostic) {
+  return Object.assign(new Error(message), { code, ...(statusCode ? { statusCode } : {}), ...(diagnostic ? { diagnostic } : {}) });
 }
 
 module.exports = { API_PATH, API_VERSION, REGIONS, createConnectWiseApi, normalizeConnectWiseCustomServer, resolveConnectWiseBaseUrl, validateConnectWiseConnection };

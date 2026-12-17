@@ -7,6 +7,26 @@ function fakeAdapter(onCall = () => {}, results = {}) {
 }
 
 async function run() {
+  const normalizedDiagnostic = normalizeProviderError(Object.assign(new Error('untrusted raw text'), {
+    code: 'CONNECTWISE_VALIDATION_ERROR', statusCode: 400,
+    diagnostic: { providerId: 'connectwise-psa', category: 'validation', statusCode: 400, operation: 'createTicket', field: 'board', message: 'Cannot find default team for board specified' }
+  }), 'createTicket');
+  assert.strictEqual(normalizedDiagnostic.statusCode, 400);
+  assert.strictEqual(normalizedDiagnostic.diagnostic.field, 'board');
+  assert.strictEqual(normalizedDiagnostic.diagnostic.message, 'Cannot find default team for board specified');
+  assert.strictEqual(normalizedDiagnostic.message, 'The ticketing system could not complete this operation.');
+  const untrustedDiagnostic = normalizeProviderError(Object.assign(new Error('ignored'), {
+    code: 'CONNECTWISE_VALIDATION_ERROR', statusCode: 400,
+    diagnostic: { providerId: 'other-provider', category: 'validation', statusCode: 400, operation: 'createTicket', field: 'summary', message: 'unsafe crossing' }
+  }), 'createTicket');
+  assert.strictEqual(untrustedDiagnostic.diagnostic, undefined, 'provider normalization must reject another provider diagnostic');
+  const diagnosticAdapter = fakeAdapter();
+  diagnosticAdapter.createTicket = async () => { throw Object.assign(new Error('raw vendor response'), { code: 'CONNECTWISE_VALIDATION_ERROR', statusCode: 400, diagnostic: normalizedDiagnostic.diagnostic }); };
+  const diagnosticDispatcher = createProviderDispatcher({
+    'connectwise-psa': { providerId: 'connectwise-psa', label: 'ConnectWise PSA', contractMajor: 1, adapter: diagnosticAdapter }
+  });
+  await assert.rejects(() => diagnosticDispatcher.invoke({ providerId: 'connectwise-psa', operation: 'createTicket', input: {} }), (error) =>
+    error.statusCode === 400 && error.diagnostic?.field === 'board' && !error.message.includes('raw vendor response'));
   assert.strictEqual(PROVIDER_ADAPTER_CONTRACT_MAJOR, 1);
   assert.deepStrictEqual(PROVIDER_ADAPTER_OPERATIONS, ['validateConfiguration', 'testConnection', 'discover', 'prepareTicket', 'getTicket', 'createTicket', 'updateTicket']);
 

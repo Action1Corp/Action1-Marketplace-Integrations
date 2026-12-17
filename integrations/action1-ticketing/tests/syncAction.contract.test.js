@@ -2298,6 +2298,17 @@ function runAutomationCheckpointOutcomeIsolationTest() {
 }
 
 async function run() {
+  const appendedFailureLogs = [];
+  await syncPrivate.appendConnectWiseFailureDetails({ async appendLog(value) { appendedFailureLogs.push(value); } }, 'connectwise-psa', [
+    { status: 400, category: 'validation', field: 'board', message: 'Cannot find default team for board specified', count: 4, key: 'discard-me' },
+    { status: 400, category: 'validation', field: 'summary', message: 'The summary field is required.', count: 2 },
+    { status: 500, category: 'http_5xx', count: 1 },
+    { status: 400, category: 'validation', field: 'type/id', message: 'Hidden after limit.', count: 1 }
+  ]);
+  assert.strictEqual(appendedFailureLogs.length, 1, 'the run logger receives a bounded diagnostic block');
+  assert(appendedFailureLogs[0].includes('CONNECTWISE_CREATE_FAILURES_BEGIN'));
+  assert.strictEqual((appendedFailureLogs[0].match(/"count"/g) || []).length, 3, 'History records no more than three distinct failure reasons');
+  assert.strictEqual(appendedFailureLogs[0].includes('discard-me'), false, 'internal grouping keys are not persisted');
   await runHaloAuthTokenReuseAndRefreshTest();
   await runDiscoveryAndRuntimeShareHaloTokenCacheTest();
   runVulnerabilityFilterCombinationPlanningTest();

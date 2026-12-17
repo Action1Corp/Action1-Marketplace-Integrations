@@ -427,7 +427,7 @@ async function makeHarness(fixture = {}) {
     delete globalThis.__mappingDestinationFieldProps;
   }
 
-  return { calls, context, tables, state, testFieldProps, mount, remount, view, button, select, filterTab, click, change, settle, close, discardOutstandingForTest() { outstanding.length = 0; } };
+  return { calls, context, tables, state, testFieldProps, mount, remount, view, button, select, filterTab, click, change, settle, unmount() { hookRenderer?.unmount(); }, close, discardOutstandingForTest() { outstanding.length = 0; } };
 }
 
 async function seedMapping(harness, providerId = 'provider-a', overrides = {}) {
@@ -593,7 +593,7 @@ async function testM1OrganizationRowsPaginationAndDraftProjection() {
     assert.equal((await createDbMappingStore(harness.context, 'provider-a').getByAction1OrgId('org-501')).destinationId, 'dest-new', 'Save persists a directly selected unmapped organization using ordinary mapping storage');
     assert.equal((await createDbMappingStore(harness.context, 'provider-a').getByAction1OrgId('org-2')).destinationId, 'dest-6', 'Save includes an addition created through the blank row even after search/navigation');
     assert.equal(await createDbMappingStore(harness.context, 'provider-a').getById(seeded.mapping.id), null, 'Save includes the off-page saved mapping deletion');
-    assert.match(harness.view().html, /Mappings saved\./, 'success appears only after persistence and authoritative reload');
+    assert.match(harness.view().html, /Changes saved/, 'success appears only after persistence and authoritative reload');
     assert.equal(harness.button('Save Changes').props.disabled, true, 'successful persistence clears dirty state');
   } finally { await harness.close(); }
 }
@@ -677,6 +677,11 @@ async function testM2SearchableAction1SelectorAndDestinationPagination() {
 }
 
 async function testSaveFailureRetainsDraftAndDoesNotClaimSuccess() {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const scheduledTimers = [];
+  globalThis.setTimeout = (callback, delay) => { scheduledTimers.push({ callback, delay }); return scheduledTimers.length; };
+  globalThis.clearTimeout = () => {};
   const harness = await makeHarness({ failAction: 'save-ticketing-org-destination-mapping', destinationOptions: [{ id: 'dest-1', label: 'Refreshed Acme Destination' }] });
   try {
     const { mapping } = await seedMapping(harness);
@@ -685,11 +690,16 @@ async function testSaveFailureRetainsDraftAndDoesNotClaimSuccess() {
     await harness.click('Save Changes');
     const view = harness.view();
     assert.match(view.html, /Synthetic save failure/);
-    assert.doesNotMatch(view.html, /Mappings saved\./, 'failed persistence never shows success');
+    assert.equal(scheduledTimers.length, 0, 'failure feedback does not schedule automatic dismissal');
+    assert.doesNotMatch(view.html, /Changes saved/, 'failed persistence never shows success');
     assert.match(view.html, /Unsaved changes/, 'failed persistence retains dirty state');
     assert.equal(harness.button('Save Changes').props.disabled, false, 'failed persistence leaves retry enabled');
     assert.equal((await createDbMappingStore(harness.context, 'provider-a').getById(mapping.id)).destinationName, 'Acme Destination', 'failed persistence does not change the saved mapping');
-  } finally { await harness.close(); }
+  } finally {
+    await harness.close();
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
 }
 
 function loadedFieldComplete(harness) {
@@ -812,7 +822,7 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     assert.equal(applyCall.payload.payload.providerId, 'provider-a', 'Apply preserves the active provider in the Marketplace payload');
     assert.equal(applyCall.payload.payload.matches.length, 1, 'Apply sends the selected single candidate in the payload');
     view = harness.view();
-    assert.match(view.html, /Applied 1 match/);
+    assert.match(view.html, /1 mappings added/);
     assert.doesNotMatch(view.html, /Auto match organizations/);
     const saved = await createDbMappingStore(harness.context, 'provider-a').list();
     assert.equal(saved.length, 1);
@@ -849,6 +859,16 @@ async function testConnectWiseAvailableCompanyCountTracksLoadedEligibility() {
 }
 
 async function testM3ApplyMultipleMatchesUsesMarketplacePayloadAndPersistsAll() {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const timers = new Map();
+  let nextTimerId = 1;
+  globalThis.setTimeout = (callback, delay) => {
+    const id = nextTimerId++;
+    timers.set(id, { callback, delay, cleared: false });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => { if (timers.has(id)) timers.get(id).cleared = true; };
   const harness = await makeHarness({
     action1Organizations: [{ id: 'org-one', name: 'One' }, { id: 'org-two', name: 'Two' }],
     destinationOptions: [{ id: 'dest-one', label: 'One' }, { id: 'dest-two', label: 'Two' }]
@@ -866,8 +886,43 @@ async function testM3ApplyMultipleMatchesUsesMarketplacePayloadAndPersistsAll() 
     assert.equal(applyCall.payload.payload.matches.length, 2);
     const saved = await createDbMappingStore(harness.context, 'provider-a').list();
     assert.deepEqual(saved.map((row) => row.action1OrgId).sort(), ['org-one', 'org-two']);
-    assert.match(harness.view().html, /Applied 2 matches/);
-  } finally { await harness.close(); }
+    let view = harness.view();
+    assert.match(view.html, /2 mappings added/);
+    assert.equal(view.elements.filter((element) => element.props?.['data-mapping-success']).length, 1, 'Auto Match shows one shared success message');
+    const firstTimer = nextTimerId - 1;
+    assert.equal(timers.get(firstTimer).delay, 5000, 'Auto Match success expires after five seconds');
+
+    const organizationOne = harness.testFieldProps.find((props) => props.row.action1OrgId === 'org-one');
+    organizationOne.onChange('dest-one', 'One renamed');
+    await harness.click('Save Changes');
+    view = harness.view();
+    assert.match(view.html, /Changes saved/);
+    assert.doesNotMatch(view.html, /2 mappings added/, 'manual Save replaces prior Auto Match success');
+    assert.equal(view.elements.filter((element) => element.props?.['data-mapping-success']).length, 1, 'only one success status remains visible');
+    const secondTimer = nextTimerId - 1;
+    assert.notEqual(firstTimer, secondTimer);
+    assert.equal(timers.get(firstTimer).cleared, true, 'new success clears the prior timer');
+    assert.equal(timers.get(secondTimer).delay, 5000, 'manual Save success expires after five seconds');
+
+    harness.testFieldProps.filter((props) => props.row.action1OrgId === 'org-one').at(-1).onChange('dest-one', 'One renamed again');
+    await harness.click('Save Changes');
+    const thirdTimer = nextTimerId - 1;
+    assert.equal(timers.get(secondTimer).cleared, true, 'repeated success replaces the pending timer');
+    timers.get(secondTimer).callback();
+    assert.match(harness.view().html, /Changes saved/, 'a stale timer cannot clear a newer success with the same message');
+    timers.get(thirdTimer).callback();
+    assert.doesNotMatch(harness.view().html, /Changes saved/, 'success automatically dismisses after five seconds');
+    harness.testFieldProps.filter((props) => props.row.action1OrgId === 'org-one').at(-1).onChange('dest-one', 'One renamed once more');
+    await harness.click('Save Changes');
+    const activeTimer = nextTimerId - 1;
+    harness.unmount();
+    assert.equal(timers.get(activeTimer).cleared, true, 'unmount clears the active success timer');
+    await harness.close();
+  } finally {
+    await harness.close();
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
 }
 
 async function testM3IncompletePreviewAndProviderDriftDisableWrites() {
@@ -1106,7 +1161,7 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
       details: JSON.stringify({ providerId: 'provider-a', providerLabel: 'Provider A', summary: { created: 2, updated: 1, skipped: 3, failed: 0 } }),
       assets_processed: 7
     },
-    { id: 500, timestamp: '2026-11-18T10:00:00.000Z', status: 'failed', action_id: 'sync', details: 'created: 0\nupdated: 0\nskipped: 0\nfailed: 1' }
+    { id: 500, timestamp: '2026-11-18T10:00:00.000Z', status: 'failed', action_id: 'sync', details: '12:00:00 - providerId: connectwise-psa\n12:00:01 - CONNECTWISE_CREATE_FAILURES_BEGIN\n[{"status":400,"category":"validation","field":"board","message":"Cannot find default team for board specified","count":1}]\nCONNECTWISE_CREATE_FAILURES_END\ncreated: 0\nupdated: 0\nskipped: 0\nfailed: 1' }
   ];
   const recordedHistoryRows = historyRows.slice();
   let savedSchedulerSettings = { TicketingActiveProvider: 'connectwise-psa', 'CronSchedule_action1-ticketing': '', 'CronTimezone_action1-ticketing': 'UTC' };
@@ -1257,6 +1312,9 @@ async function testRenderedSyncAndHistoryProviderAttribution() {
     assert.match(historyHtml, /color:#1D4ED8/, 'Running records should use the active status color');
     assert.match(historyHtml, /color:#92400E/, 'Interrupted records should use the warning status color');
     assert.match(historyHtml, /Ticketing system[\s\S]*Provider A/);
+    assert.match(historyHtml, /Failure details/);
+    assert.match(historyHtml, /Cannot find default team for board specified/);
+    assert.match(historyHtml, /<summary[^>]*font-weight:400[^>]*>Failure details<\/summary>/, 'History renders the expandable diagnostic label at normal weight');
     assert.match(historyHtml, /<td[^>]*>[^<]*<\/td><td[^>]*>Provider A<\/td>/, 'provider should occupy the dedicated cell after the timestamp cell');
     assert.match(historyHtml, /class="action1-ticketing-history-refresh"[\s\S]*height:34px[\s\S]*Refresh/);
     assert.match(historyHtml, /color:#9a9a9a[^>]*>0<\/td>/, 'zero counters should use muted text');

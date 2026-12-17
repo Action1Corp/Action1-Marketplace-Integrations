@@ -2,6 +2,11 @@ const SUMMARY_BLOCK_BEGIN = 'ACTION1_TICKETING_SYNC_SUMMARY_BEGIN';
 const SUMMARY_BLOCK_END = 'ACTION1_TICKETING_SYNC_SUMMARY_END';
 const LEGACY_SUMMARY_BLOCK_BEGIN = 'HALO_PSA_SYNC_SUMMARY_BEGIN';
 const LEGACY_SUMMARY_BLOCK_END = 'HALO_PSA_SYNC_SUMMARY_END';
+const CONNECTWISE_FAILURES_BEGIN = 'CONNECTWISE_CREATE_FAILURES_BEGIN';
+const CONNECTWISE_FAILURES_END = 'CONNECTWISE_CREATE_FAILURES_END';
+const SAFE_FAILURE_CATEGORIES = new Set(['validation', 'authentication', 'authorization', 'rate_limit', 'http_error', 'http_5xx', 'network']);
+const SAFE_FAILURE_FIELDS = new Set(['board', 'status/id', 'type/id', 'summary', 'company/id']);
+const SUSPICIOUS_FAILURE_TEXT = /(?:secret|token|authorization|bearer|password|api.?key|cookie|ticket description|internal note|private.?key)/i;
 
 export function normalizeRunStatus(rawStatus) {
   const value = String(rawStatus || '').trim().toLowerCase();
@@ -94,9 +99,53 @@ export function buildHistoryRows(rows) {
       providerId: provider.providerId,
       providerLabel: provider.providerLabel,
       details: normalizedDetails.text,
+      failureDetails: extractFailureDetails(normalizedDetails.text),
       assetsProcessed: Number(row?.assets_processed || 0)
     };
   });
+}
+
+export function extractFailureDetails(detailsText) {
+  const text = String(detailsText || '');
+  const start = text.indexOf(CONNECTWISE_FAILURES_BEGIN);
+  const end = text.indexOf(CONNECTWISE_FAILURES_END, start + CONNECTWISE_FAILURES_BEGIN.length);
+  if (start < 0 || end < 0) return [];
+  const json = text.slice(start + CONNECTWISE_FAILURES_BEGIN.length, end).trim();
+  try {
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalizeFailureDetail).filter(Boolean).slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+function normalizeFailureDetail(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const category = String(value.category || '');
+  const status = value.status === undefined || value.status === null ? null : Number(value.status);
+  const count = Number(value.count);
+  if (!SAFE_FAILURE_CATEGORIES.has(category) || (status !== null && (!Number.isInteger(status) || status < 400 || status > 599))
+    || !Number.isInteger(count) || count < 1 || count > 1000000) return null;
+  let field;
+  let message = '';
+  if (category === 'validation') {
+    if (!SAFE_FAILURE_FIELDS.has(value.field) || typeof value.message !== 'string') return null;
+    message = value.message.trim();
+    if (!message || message.length > 180 || /[\u0000-\u001f\u007f]/.test(message) || SUSPICIOUS_FAILURE_TEXT.test(message)
+      || !isSafeConnectWiseValidationMessage(value.field, message)) message = '';
+    else field = value.field;
+  }
+  return { ...(status ? { status } : {}), category, ...(field ? { field } : {}), message, count };
+}
+
+function isSafeConnectWiseValidationMessage(field, message) {
+  if (field === 'board') return message === 'Cannot find default team for board specified';
+  if (field === 'status/id') return /^Service Status \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (field === 'type/id') return /^Service Type \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (field === 'summary') return /^The summary field is required\.?$/i.test(message);
+  if (field === 'company/id') return /^This company is in a status that does not allow saving Service Ticket\.?$/i.test(message);
+  return false;
 }
 
 function extractProviderAttribution(details, detailsText) {
@@ -126,7 +175,7 @@ function extractProviderAttribution(details, detailsText) {
 
 function readLineValue(text, key) {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = String(text || '').match(new RegExp(`(?:^|\\r?\\n)${escaped}\\s*:\\s*([^\\r\\n]{1,160})`, 'i'));
+  const match = String(text || '').match(new RegExp(`(?:^|\\r?\\n)(?:\\d{2}:\\d{2}:\\d{2} - )?${escaped}\\s*:\\s*([^\\r\\n]{1,160})`, 'i'));
   return match?.[1]?.trim() || '';
 }
 

@@ -126,7 +126,8 @@
       "buttonLabel": "Run Sync",
       "runningLabel": "Syncing...",
       "description": "Collects Action1 signals and synchronizes Action1 Ticketing tickets.",
-      "placement": "dashboard"
+      "placement": "dashboard",
+      "retry": false
     }
   ]
 }

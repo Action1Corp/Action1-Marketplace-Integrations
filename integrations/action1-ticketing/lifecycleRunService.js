@@ -29,7 +29,7 @@ function createLifecycleRunService(deps = {}) {
     const seen = new Set();
     const createGuard = await buildCreateGuard({ deps, candidates: normalized, closedStatusIds: lifecycle.closedStatusIds, maxOpenTicketsPerOrganization: safeguards.maxOpenTicketsPerOrganization });
     const results = [];
-    const summary = { candidatesSeen: normalized.length, created: 0, updated: 0, skipped: 0, failed: 0, bySignalType: {}, skippedByReason: {}, failuresByReason: {}, failureExamplesByReason: {} };
+    const summary = { candidatesSeen: normalized.length, created: 0, updated: 0, skipped: 0, failed: 0, bySignalType: {}, skippedByReason: {}, failuresByReason: {}, failureExamplesByReason: {}, failureDetails: [] };
 
     for (const item of normalized) {
       const signalType = item.signalType || 'UNKNOWN';
@@ -75,7 +75,8 @@ function createLifecycleRunService(deps = {}) {
         summary.failed += 1;
         summary.failuresByReason[sanitized.code] = Number(summary.failuresByReason[sanitized.code] || 0) + 1;
         if (sanitized.detail && !summary.failureExamplesByReason[sanitized.code]) summary.failureExamplesByReason[sanitized.code] = sanitized.detail;
-        results.push({ identityKey: item.identityKey, signalType, action: 'ERROR', status: 'failed', reason: sanitized.code, error: sanitized.message, ...(sanitized.detail ? { detail: sanitized.detail } : {}) });
+        if (sanitized.diagnostic) recordFailureDetail(summary.failureDetails, sanitized.diagnostic);
+        results.push({ identityKey: item.identityKey, signalType, action: 'ERROR', status: 'failed', reason: sanitized.code, error: sanitized.message, ...(sanitized.detail ? { detail: sanitized.detail } : {}), ...(sanitized.diagnostic ? { diagnostic: sanitized.diagnostic } : {}) });
       }
     }
 
@@ -233,6 +234,8 @@ async function buildCreateGuard(input) {
 
 function sanitizeError(error) {
   const explicitCode = asTrimmedString(error?.code);
+  const diagnostic = sanitizeProviderDiagnostic(error?.diagnostic, error?.statusCode);
+  if (diagnostic) return { code: explicitCode || 'provider_operation_failed', message: 'The ticketing system could not complete this operation.', diagnostic };
   const safeDetail = sanitizeSafeDetail(error?.safeDetail);
   if (explicitCode === 'halo_create_rejected') {
     return {
@@ -248,6 +251,43 @@ function sanitizeError(error) {
   }
   const code = /^[a-z0-9_]+$/i.test(rawMessage) ? rawMessage.toLowerCase() : 'candidate_processing_failed';
   return { code, message: rawMessage.slice(0, 240) };
+}
+
+function sanitizeProviderDiagnostic(value, statusCode) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.providerId !== 'connectwise-psa') return null;
+  const status = Number(value.statusCode ?? statusCode ?? (value.category === 'network' ? 0 : NaN));
+  const categories = new Set(['validation', 'authentication', 'authorization', 'rate_limit', 'http_error', 'http_5xx', 'network']);
+  if (!Number.isInteger(status) || !(status === 0 && value.category === 'network') && (status < 400 || status > 599) || !categories.has(value.category)) return null;
+  const result = { providerId: 'connectwise-psa', category: value.category, ...(status ? { statusCode: status } : {}), operation: 'createTicket' };
+  if (value.category === 'validation') {
+    const fields = new Set(['board', 'status/id', 'type/id', 'summary', 'company/id']);
+    const message = typeof value.message === 'string' ? value.message.trim() : '';
+    if (!fields.has(value.field) || !message || message.length > 180 || /[\u0000-\u001f\u007f]/.test(message)
+      || /(?:secret|token|authorization|bearer|password|api.?key|cookie|ticket description|internal note|private.?key)/i.test(message)
+      || !isSafeConnectWiseValidationMessage(value.field, message)) return null;
+    result.field = value.field;
+    result.message = message;
+  }
+  return result;
+}
+
+function isSafeConnectWiseValidationMessage(field, message) {
+  if (field === 'board') return message === 'Cannot find default team for board specified';
+  if (field === 'status/id') return /^Service Status \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (field === 'type/id') return /^Service Type \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (field === 'summary') return /^The summary field is required\.?$/i.test(message);
+  if (field === 'company/id') return /^This company is in a status that does not allow saving Service Ticket\.?$/i.test(message);
+  return false;
+}
+
+function recordFailureDetail(rows, diagnostic) {
+  const key = JSON.stringify([diagnostic.statusCode || 0, diagnostic.category, diagnostic.field || '', diagnostic.message || '']);
+  const existing = rows.find((row) => row.key === key);
+  if (existing) { existing.count += 1; return; }
+  if (rows.length >= 3) return;
+  rows.push({ key, ...(diagnostic.statusCode ? { status: diagnostic.statusCode } : {}), category: diagnostic.category,
+    ...(diagnostic.field ? { field: diagnostic.field } : {}),
+    ...(diagnostic.message ? { message: diagnostic.message } : {}), count: 1 });
 }
 
 function sanitizeSafeDetail(value) {

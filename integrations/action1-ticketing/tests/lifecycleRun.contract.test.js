@@ -1,6 +1,6 @@
 const assert = require('assert');
 
-const { createLifecycleRunService } = require('../lifecycleRunService');
+const { createLifecycleRunService, sanitizeError } = require('../lifecycleRunService');
 const { createProviderDispatcher } = require('../providerRegistry');
 const { LIFECYCLE_ACTIONS, LINKED_TICKET_STATES, decideLifecycleAction } = require('../lifecycle/decisionModel');
 const {
@@ -920,6 +920,31 @@ async function runMissingInactiveGroupedCorrelationIsRetainedTest() {
 }
 
 async function run() {
+  const safeFailure = sanitizeError(Object.assign(new Error('raw vendor text'), {
+    code: 'CONNECTWISE_VALIDATION_ERROR', statusCode: 400,
+    diagnostic: { providerId: 'connectwise-psa', category: 'validation', statusCode: 400, operation: 'createTicket', field: 'board', message: 'Cannot find default team for board specified' }
+  }));
+  assert.strictEqual(safeFailure.diagnostic.message, 'Cannot find default team for board specified');
+  assert.strictEqual(safeFailure.diagnostic.statusCode, 400);
+  assert.strictEqual(safeFailure.message.includes('raw vendor text'), false);
+  const lifecycleFailures = [
+    { category: 'validation', statusCode: 400, field: 'board', message: 'Cannot find default team for board specified' },
+    { category: 'validation', statusCode: 400, field: 'board', message: 'Cannot find default team for board specified' },
+    { category: 'validation', statusCode: 400, field: 'summary', message: 'The summary field is required.' },
+    { category: 'http_5xx', statusCode: 500 },
+    { category: 'validation', statusCode: 400, field: 'type/id', message: 'Invalid type.' }
+  ];
+  const diagnosticLifecycle = createLifecycleRunService({ lifecycleWriteOrchestrator: {
+    async processCandidate({ candidate }) {
+      const diagnostic = lifecycleFailures[Number(candidate.identity.key.split('-').at(-1))];
+      throw Object.assign(new Error('raw'), { code: 'CONNECTWISE_VALIDATION_ERROR', statusCode: diagnostic.statusCode, diagnostic: { providerId: 'connectwise-psa', operation: 'createTicket', ...diagnostic } });
+    }
+  } });
+  const diagnosticResult = await diagnosticLifecycle.runOnce({ candidates: lifecycleFailures.map((_, index) => ({ identity: { key: `failure-${index}`, orgLinkId: `org-${index}`, signalType: 'OFFLINE' } })) });
+  assert.strictEqual(diagnosticResult.summary.failed, 5);
+  assert.strictEqual(diagnosticResult.summary.failureDetails.length, 3, 'lifecycle retains at most three distinct diagnostics');
+  assert.strictEqual(diagnosticResult.summary.failureDetails[0].count, 2, 'lifecycle consolidates identical reasons by failed ticket count');
+  assert.strictEqual(diagnosticResult.results[0].diagnostic.message, 'Cannot find default team for board specified');
   await runCreateTest();
   await runNoDuplicateOnUnchangedCorrelationTest();
   await runSkipExistingOpenPolicyTest();

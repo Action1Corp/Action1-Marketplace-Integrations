@@ -35,6 +35,9 @@ async function run() {
   assert(historySource.includes('Updated'), 'History.jsx should render the Updated column');
   assert(historySource.includes('Skipped'), 'History.jsx should render the Skipped column');
   assert(historySource.includes('Failed'), 'History.jsx should render the Failed column');
+  assert(historySource.includes('Failure details'), 'History should expose expandable failure diagnostics');
+  assert(historySource.includes('<summary style={{ cursor: \'pointer\', fontWeight: 400 }}>Failure details</summary>'), 'Failure details disclosure label uses normal font weight');
+  assert(historySource.includes('ConnectWise PSA rejected the request'), 'History should use the approved generic fallback');
   assert(historySource.includes("count === 0 ? '#9a9a9a'"), 'zero counters should be muted');
   assert(historySource.includes('fontWeight: 400'), 'all history counters should use normal font weight');
   assert(historySource.includes("color: count === 0 ? '#9a9a9a' : '#1f1f1f'"), 'only zero counters should use muted color');
@@ -55,6 +58,49 @@ async function run() {
   assert(!historySource.includes('Recent runs</h2>') || historySource.includes('Recent runs'), 'History.jsx should keep the Recent runs card on History, not Sync');
 
   const historyViewModel = await import(pathToFileURL(path.join(__dirname, '..', 'historyViewModel.mjs')).href);
+  const failurePayload = JSON.stringify([
+    { status: 400, category: 'validation', field: 'board', message: 'Cannot find default team for board specified', count: 6 },
+    { status: 400, category: 'validation', field: 'summary', message: 'The summary field is required.', count: 1 }
+  ]);
+  // Match Marketplace integrationRegistry.appendLog: timestamp the first line of each appended message.
+  const marketplaceAppendLog = (message) => `${new Date('2026-06-18T12:30:00Z').toISOString().substring(11, 19)} - ${message}\n`;
+  const timestampedDetails = [
+    marketplaceAppendLog('providerId: connectwise-psa') + marketplaceAppendLog('providerLabel: ConnectWise PSA'),
+    marketplaceAppendLog(`CONNECTWISE_CREATE_FAILURES_BEGIN\n${failurePayload}\nCONNECTWISE_CREATE_FAILURES_END`)
+  ].join('');
+  const timestampedFailureRow = historyViewModel.buildHistoryRows([{ id: 108, status: 'Failed', details: timestampedDetails }])[0];
+  assert.equal(timestampedFailureRow.providerId, 'connectwise-psa', 'History parses provider attribution after Marketplace timestamp prefix');
+  assert.deepStrictEqual(timestampedFailureRow.failureDetails.map(({ field }) => field), ['board', 'summary'], 'timestamped appendLog markers preserve grouped reasons');
+  const untimestampedFailureRow = historyViewModel.buildHistoryRows([{ id: 109, status: 'Failed', details: `providerId: connectwise-psa\nCONNECTWISE_CREATE_FAILURES_BEGIN\n${failurePayload}\nCONNECTWISE_CREATE_FAILURES_END` }])[0];
+  assert.equal(untimestampedFailureRow.providerId, 'connectwise-psa', 'legacy unprefixed provider attribution remains supported');
+  assert.equal(untimestampedFailureRow.failureDetails.length, 2, 'unprefixed diagnostics remain available');
+  const noProviderFailureRow = historyViewModel.buildHistoryRows([{ id: 110, status: 'Failed', details: `CONNECTWISE_CREATE_FAILURES_BEGIN\n${failurePayload}\nCONNECTWISE_CREATE_FAILURES_END` }])[0];
+  assert.equal(noProviderFailureRow.providerId, '', 'missing attribution remains missing');
+  assert.equal(noProviderFailureRow.failureDetails.length, 2, 'valid safe diagnostics do not depend on provider attribution');
+  const malformedFailureRow = historyViewModel.buildHistoryRows([{ id: 111, status: 'Failed', details: '12:00:00 - CONNECTWISE_CREATE_FAILURES_BEGIN\n{"raw":"vendor body"}\nCONNECTWISE_CREATE_FAILURES_END' }])[0];
+  assert.deepStrictEqual(malformedFailureRow.failureDetails, [], 'malformed or unrelated run-log entries produce no details');
+  assert(!JSON.stringify(malformedFailureRow.failureDetails).includes('vendor body'), 'raw vendor response text is not exposed');
+  const successfulFailureRow = historyViewModel.buildHistoryRows([{ id: 112, status: 'Success', details: timestampedDetails }])[0];
+  assert.equal(successfulFailureRow.result, 'Completed', 'successful runs remain successful when diagnostics are present');
+  assert.equal(successfulFailureRow.failureDetails.length, 2, 'safe details remain parseable without changing successful run status');
+  const noDiagnosticsRow = historyViewModel.buildHistoryRows([{ id: 113, status: 'Failed', details: '12:00:00 - unrelated provider message' }])[0];
+  assert.deepStrictEqual(noDiagnosticsRow.failureDetails, [], 'failed runs without diagnostic markers have no failure details');
+  assert(historySource.includes("row.result === 'Failed' && row.failureDetails?.length"), 'valid diagnostics render for failed rows without requiring provider attribution');
+  const connectWiseFailureRows = historyViewModel.buildHistoryRows([{
+    id: 109, status: 'Failed', details: [
+      'ACTION1_TICKETING_SYNC_SUMMARY_BEGIN', 'failed: 3', 'ACTION1_TICKETING_SYNC_SUMMARY_END',
+      'CONNECTWISE_CREATE_FAILURES_BEGIN', JSON.stringify([
+        { status: 400, category: 'validation', field: 'board', message: 'Cannot find default team for board specified', count: 2 },
+        { status: 400, category: 'validation', field: 'summary', message: 'The summary field is required.', count: 1 },
+        { status: 400, category: 'validation', field: 'type/id', message: 'Invalid type.', count: 1 },
+        { status: 400, category: 'validation', field: 'company/id', message: 'Company status does not allow saving.', count: 1 }
+      ]), 'CONNECTWISE_CREATE_FAILURES_END'
+    ].join('\n')
+  }])[0];
+  assert.equal(connectWiseFailureRows.failureDetails.length, 3, 'History limits distinct ConnectWise reasons to three');
+  assert.equal(connectWiseFailureRows.failureDetails[0].count, 2, 'History preserves grouped failure counts');
+  const fallbackRows = historyViewModel.buildHistoryRows([{ id: 110, status: 'Failed', details: 'CONNECTWISE_CREATE_FAILURES_BEGIN\n[{"status":400,"count":1,"category":"http_error"}]\nCONNECTWISE_CREATE_FAILURES_END' }])[0];
+  assert.equal(fallbackRows.failureDetails[0].message, '', 'unvalidated diagnostics use generic UI fallback');
 
   const mockedRows = historyViewModel.buildHistoryRows([
     {

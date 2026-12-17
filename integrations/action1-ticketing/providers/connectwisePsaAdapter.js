@@ -187,19 +187,19 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
     return { payload, comparisonValue: JSON.stringify({ summary, initialDescription: description }), comparisonVersion: 'connectwise-managed-markdown-v2' };
   };
 
-  const createTicket = async ({ input = {}, connection = {}, transport } = {}) => {
+  const createTicket = async ({ input = {}, connection = {}, transport, logger } = {}) => {
     const payload = input.preparedTicket;
     validateCreatePayload(payload);
     const eligibility = await companyEligibility(api, transport, connection, payload.company.id);
     if (!eligibility.eligible) throw safeError('CONNECTWISE_COMPANY_INELIGIBLE', eligibility.reason || 'The mapped company cannot receive tickets.');
     try {
-      const response = await api.request({ transport, connection, method: 'POST', path: '/service/tickets', body: payload });
+      const response = await api.request({ transport, connection, method: 'POST', path: '/service/tickets', body: payload, logger, purpose: 'createTicket' });
       const ticketId = response.data && !Array.isArray(response.data) ? response.data.id : null;
       if (!Number.isSafeInteger(Number(ticketId)) || Number(ticketId) <= 0) throw safeError('CONNECTWISE_CREATE_RESULT_AMBIGUOUS', 'ConnectWise may have created the ticket, but did not return a usable ticket ID.', undefined, true);
       return { externalTicketRef: { id: String(ticketId), displayId: String(ticketId) } };
     } catch (error) {
       if (error.code === 'CONNECTWISE_CREATE_RESULT_AMBIGUOUS') throw error;
-      if (!error.statusCode || error.statusCode >= 500) throw safeError(error.code || 'CONNECTWISE_CREATE_OUTCOME_AMBIGUOUS', 'ConnectWise ticket creation could not be confirmed. Do not retry automatically.', error.statusCode, true);
+      if (!error.statusCode || error.statusCode >= 500) throw Object.assign(safeError(error.code || 'CONNECTWISE_CREATE_OUTCOME_AMBIGUOUS', 'ConnectWise ticket creation could not be confirmed. Do not retry automatically.', error.statusCode, true), error.diagnostic ? { diagnostic: error.diagnostic } : {});
       throw error;
     }
   };

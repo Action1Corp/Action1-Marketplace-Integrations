@@ -191,10 +191,11 @@ const styles = {
     flexWrap: 'wrap'
   },
   tableFeedback: {
-    minHeight: '2.5rem',
+    minHeight: 0,
     display: 'flex',
     alignItems: 'center',
-    flex: '1 1 240px'
+    flex: '1 1 240px',
+    marginTop: 2
   },
   technicalDetails: {
     marginTop: '0.75rem'
@@ -245,7 +246,7 @@ function Mapping({ integration }) {
   const [discovering, setDiscovering] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pageError, setPageError] = useState('');
-  const [saveMessage, setSaveMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const [saveError, setSaveError] = useState('');
   const [action1Error, setAction1Error] = useState('');
   const [destinationError, setDestinationError] = useState('');
@@ -256,8 +257,7 @@ function Mapping({ integration }) {
   const [selectedAutoMatches, setSelectedAutoMatches] = useState([]);
   const [autoMatchBusy, setAutoMatchBusy] = useState(false);
   const [autoMatchError, setAutoMatchError] = useState('');
-  const [autoMatchMessage, setAutoMatchMessage] = useState('');
-  const [autoMatchOutcome, setAutoMatchOutcome] = useState('success');
+  const [autoMatchWarning, setAutoMatchWarning] = useState('');
   const [openCombobox, setOpenCombobox] = useState(null);
   const autoMatchTriggerRef = useRef(null);
   const autoMatchDialogRef = useRef(null);
@@ -269,7 +269,34 @@ function Mapping({ integration }) {
   const destinationSeenTokens = useRef(new Set());
   const destinationContext = useRef({ providerId: activeProviderId, query: '' });
   const activeProviderRef = useRef(activeProviderId);
+  const successTimerRef = useRef(null);
+  const successGenerationRef = useRef(0);
   activeProviderRef.current = activeProviderId;
+
+  const clearSuccess = () => {
+    successGenerationRef.current += 1;
+    if (successTimerRef.current !== null) {
+      clearTimeout(successTimerRef.current);
+      successTimerRef.current = null;
+    }
+    setSuccessMessage('');
+  };
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current !== null) clearTimeout(successTimerRef.current);
+    const generation = ++successGenerationRef.current;
+    setSuccessMessage(message);
+    const timer = setTimeout(() => {
+      if (successGenerationRef.current === generation) setSuccessMessage('');
+      if (successTimerRef.current === timer) successTimerRef.current = null;
+    }, 5000);
+    successTimerRef.current = timer;
+  };
+
+  useEffect(() => () => {
+    successGenerationRef.current += 1;
+    if (successTimerRef.current !== null) clearTimeout(successTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (!openCombobox) return undefined;
@@ -438,7 +465,7 @@ function Mapping({ integration }) {
     setActiveProviderId(providerId);
     setLoading(true);
     setPageError('');
-    setSaveMessage('');
+    clearSuccess();
     setSaveError('');
     await Promise.all([
       loadMappings(providerId, generation),
@@ -481,7 +508,7 @@ function Mapping({ integration }) {
       : row);
     draftRowsRef.current = next;
     setDraftRows(next);
-    setSaveMessage('');
+    clearSuccess();
     setSaveError('');
   };
 
@@ -492,7 +519,7 @@ function Mapping({ integration }) {
     setOrganizationSearch('');
     setMappingPage(0);
     setOpenCombobox('map-org-0');
-    setSaveMessage('');
+    clearSuccess();
     setSaveError('');
   };
 
@@ -500,7 +527,7 @@ function Mapping({ integration }) {
     const next = draftRowsRef.current.filter((_, index) => index !== rowIndex);
     draftRowsRef.current = next;
     setDraftRows(next);
-    setSaveMessage('');
+    clearSuccess();
     setSaveError('');
   };
 
@@ -518,15 +545,15 @@ function Mapping({ integration }) {
         : current.concat(updated);
     draftRowsRef.current = next;
     setDraftRows(next);
-    setSaveMessage('');
+    clearSuccess();
     setSaveError('');
   };
 
   const openAutoMatchPreview = async () => {
     setAutoMatchBusy(true);
     setAutoMatchError('');
-    setAutoMatchMessage('');
-    setAutoMatchOutcome('success');
+    clearSuccess();
+    setAutoMatchWarning('');
     try {
       const providerId = activeProviderRef.current;
       const data = await invokeAction(ACTIONS.previewAutoMatch, providerId, { payload: { draftRows: draftRowsRef.current, providerId } });
@@ -571,8 +598,11 @@ function Mapping({ integration }) {
         setSavedMappings(normalizedSaved);
         setDraftRows(nextDraft);
       }
-      setAutoMatchMessage(data.message || `Applied ${data.applied || 0} matches; skipped ${data.skipped || 0}; failed ${data.failed || 0}.`);
-      setAutoMatchOutcome(data.failed || data.skipped ? 'warning' : 'success');
+      if (data.failed || data.skipped) {
+        setAutoMatchWarning(data.message || `Applied ${data.applied || 0} matches; skipped ${data.skipped || 0}; failed ${data.failed || 0}.`);
+      } else {
+        showSuccess(`${Number(data.applied || 0)} mappings added`);
+      }
       setAutoMatchPreview(null);
     } catch (error) {
       setAutoMatchError(error?.message || 'Unable to apply Auto Match.');
@@ -582,8 +612,9 @@ function Mapping({ integration }) {
   const saveMappings = async () => {
     if (!providerAvailable) return;
     setSaving(true);
-    setSaveMessage('');
+    clearSuccess();
     setSaveError('');
+    setAutoMatchWarning('');
     try {
       const { errors, persistRows } = buildPersistRows(draftRows, action1Organizations, destinationOptions);
       if (errors.length) throw new Error(errors.join(' '));
@@ -601,7 +632,7 @@ function Mapping({ integration }) {
       });
       const data = await invokeAction(ACTIONS.list, activeProviderId);
       syncMappings(data?.mappings);
-      setSaveMessage('Mappings saved.');
+      showSuccess('Changes saved');
     } catch (error) {
       setSaveError(error?.message || 'Unable to save mappings.');
     } finally {
@@ -828,12 +859,13 @@ function Mapping({ integration }) {
             {saving ? 'Saving...' : 'Save Changes'}
           </button>
           <div style={{ ...styles.tableFeedback, flexBasis: '100%', minHeight: 0 }} data-save-feedback>
-            {autoMatchMessage && <div role="status" style={{ ...styles.statusMessage, width: '100%', background: autoMatchOutcome === 'success' ? '#F0FDF4' : '#FFFBEB', border: autoMatchOutcome === 'success' ? '1px solid #BBF7D0' : '1px solid #FDE68A', color: autoMatchOutcome === 'success' ? '#166534' : '#92400E' }}>{autoMatchMessage}</div>}
-            {saveMessage && (
-              <div style={{ ...styles.statusMessage, width: '100%', background: '#F0FDF4', border: '1px solid #BBF7D0', color: '#166534' }}>
-                {saveMessage}
+            {successMessage && (
+              <div data-mapping-success role="status" style={{ display: 'flex', alignItems: 'center', gap: 7, color: '#166534', fontSize: 14, lineHeight: 1.4 }}>
+                <span aria-hidden="true" style={{ width: 7, height: 7, flex: '0 0 7px', borderRadius: '50%', background: '#16A34A' }} />
+                <span>{successMessage}</span>
               </div>
             )}
+            {autoMatchWarning && <div role="status" style={{ ...styles.statusMessage, width: '100%', background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E' }}>{autoMatchWarning}</div>}
             {saveError && (
               <div style={{ ...styles.statusMessage, width: '100%', background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C' }}>
                 {saveError}

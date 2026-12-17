@@ -57,8 +57,15 @@ async function run() {
     logger,
     purpose: 'save-validation'
   }).catch(() => {});
+  await api.request({
+    transport: async () => { const error = new Error('connection reset'); error.code = 'ECONNRESET'; throw error; },
+    connection,
+    path: '/service/tickets',
+    logger,
+    purpose: 'createTicket'
+  }).catch(() => {});
   const failureLog = await fs.readFile(path.join(root, 'action1-ticketing-runtime.log'), 'utf8');
-  for (const category of ['authentication', 'rate_limit', 'invalid_json', 'timeout']) assert.match(failureLog, new RegExp(category));
+  for (const category of ['authentication', 'rate_limit', 'invalid_json', 'timeout', 'network']) assert.match(failureLog, new RegExp(category));
 
   const routingConnection = {
     ...connection,
@@ -143,6 +150,31 @@ async function run() {
   assert.match(actionLog, /InitialStatusId/);
   assert.match(actionLog, /writesAttempted/);
   assert.doesNotMatch(actionLog, /client-id|Authorization|api-staging\.connectwisedev\.com|private-secret/);
+
+  const createLogEntries = [];
+  const createAdapter = createConnectWiseAdapter({ api: createConnectWiseApi({ clientId: 'client-id' }) });
+  const createConnection = { ...connection, TicketingProvider_connectwise_psa_ApiRegion: 'NA' };
+  const createPayload = { summary: 'Safe summary', initialDescription: 'DO NOT LOG TICKET DESCRIPTION', externalXRef: 'Action1:OFFLINE', company: { id: 12 }, board: { id: 8 }, status: { id: 2 }, type: { id: 3 } };
+  const createTransport = async (options) => {
+    const route = new URL(options.url).pathname;
+    if (route.endsWith('/company/companies/12')) return { status: 200, data: { id: 12, status: { id: 5 } } };
+    if (route.endsWith('/company/companies/statuses')) return { status: 200, data: [{ id: 5, disallowSavingFlag: false }] };
+    if (route.endsWith('/service/tickets')) return { status: 400, data: { code: 'InvalidObject', errors: [{ code: 'NotFound', message: 'Cannot find default team for board specified', resource: 'ticket', field: 'board' }] } };
+    throw new Error('unexpected request');
+  };
+  await assert.rejects(() => createAdapter.createTicket({ input: { preparedTicket: createPayload }, connection: createConnection, transport: createTransport, logger: {
+    async info(message, context) { createLogEntries.push({ message, ...context }); },
+    async warn(message, context) { createLogEntries.push({ message, ...context }); }
+  } }), (error) => error.code === 'CONNECTWISE_VALIDATION_ERROR' && error.diagnostic?.field === 'board');
+  const createHttpLog = createLogEntries.find((entry) => entry.method === 'POST');
+  assert.equal(createHttpLog.status, 400);
+  assert.equal(createHttpLog.providerId, 'connectwise-psa');
+  assert.equal(createHttpLog.purpose, 'createTicket');
+  assert.equal(createHttpLog.route, '/service/tickets');
+  assert.equal(createHttpLog.category, 'validation');
+  assert.equal(createHttpLog.field, 'board');
+  assert.equal(createHttpLog.validationMessage, 'Cannot find default team for board specified');
+  assert.doesNotMatch(JSON.stringify(createLogEntries), /DO NOT LOG TICKET DESCRIPTION|Safe summary|Authorization|private/);
 
   const persistenceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'connectwise-persistence-diagnostics-'));
   const persistenceState = { ...connection };

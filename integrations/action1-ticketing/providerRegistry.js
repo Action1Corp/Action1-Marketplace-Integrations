@@ -85,6 +85,8 @@ function createProviderDispatcher(registry = PROVIDER_REGISTRY) {
 function createSafeError(details) {
   return Object.assign(new Error(details.message), {
     code: details.code,
+    ...(details.statusCode ? { statusCode: details.statusCode } : {}),
+    ...(details.diagnostic ? { diagnostic: details.diagnostic } : {}),
     ...(details.operation ? { operation: details.operation } : {}),
     ...(details.retryable !== undefined ? { retryable: details.retryable } : {}),
     ...(details.ambiguous !== undefined ? { ambiguous: details.ambiguous } : {})

@@ -35,6 +35,8 @@ async function run() {
   const syncAction = manifest.actions.find((action) => action.id === 'sync');
   assert(syncAction, 'sync should be declared in manifest.json');
   assert.strictEqual(syncAction.kind, 'sync', 'sync should remain manifest-declared as kind sync');
+  assert.strictEqual(syncAction.retry, false, 'full-handler retries should be disabled on the Sync action');
+  assert(manifest.actions.filter((action) => action.id !== 'sync').every((action) => action.retry !== false), 'retry opt-out should apply only to Sync');
   assert.notStrictEqual(syncAction.history, false, 'sync should remain tracked by Marketplace history');
   const activation = manifest.actions.find((action) => action.id === 'activate-provider');
   assert(activation, 'activate-provider should be declared');

@@ -66,9 +66,13 @@ function run() {
   assert(mappingSource.includes('data-map-org'), 'Mapping.jsx should render row-based Action1 organization selectors');
   assert(mappingSource.includes('destinationId'), 'Mapping.jsx should store a neutral destination identifier');
   assert(mappingSource.includes('data-map-remove'), 'Mapping.jsx should render row removal actions');
-  assert(mappingSource.includes("const [saveMessage, setSaveMessage] = useState('');"), 'Mapping.jsx should track save success feedback separately from global page errors');
+  assert(mappingSource.includes("const [successMessage, setSuccessMessage] = useState('');"), 'Mapping.jsx should use one shared success feedback state');
+  assert(mappingSource.includes('setTimeout(') && mappingSource.includes('clearTimeout('), 'Mapping success feedback should replace and clean up its dismissal timer');
   assert(mappingSource.includes("const [saveError, setSaveError] = useState('');"), 'Mapping.jsx should track save errors separately from global discovery errors');
   assert(mappingSource.includes('data-save-feedback'), 'Mapping.jsx should render save feedback near the mapping table controls');
+  assert(mappingSource.includes('data-mapping-success'), 'Mapping.jsx should render one compact inline success status');
+  assert(mappingSource.includes("showSuccess('Changes saved')"), 'manual Save uses approved success copy');
+  assert(mappingSource.includes('mappings added'), 'Auto Match reports the number of mappings successfully applied');
   assert(mappingSource.includes("maxWidth: 960"), 'Mapping.jsx should use the Marketplace 960px content width');
   assert(mappingSource.includes("margin: '0 auto'"), 'Mapping.jsx should center the mapping page like Settings');
   assert(mappingSource.includes("verticalAlign: 'middle'"), 'Mapping.jsx should keep table rows vertically aligned for compact scanning');

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { buildHistoryRows } from '../historyViewModel.mjs';
 import { resolveUiProvider } from './providerRegistry.js';
 
@@ -236,7 +236,8 @@ function History({ integration }) {
               </thead>
               <tbody>
                 {recentRuns.map((row) => (
-                  <tr key={row.id ?? `${row.started}-${row.result}`} className="action1-ticketing-history-row" style={{ borderBottom: '1px solid #ececec' }}>
+                  <Fragment key={row.id ?? `${row.started}-${row.result}`}>
+                  <tr className="action1-ticketing-history-row" style={{ borderBottom: '1px solid #ececec' }}>
                     <td style={{ ...styles.tableCell, ...styles.startedCell }}>{row.started}</td>
                     <td style={{ ...styles.tableCell, ...styles.providerCell }}>{row.providerLabel !== 'Provider not recorded' ? row.providerLabel : resolveUiProvider(row.providerId)?.label || row.providerLabel}</td>
                     <td style={styles.tableCell}>
@@ -247,6 +248,27 @@ function History({ integration }) {
                       return <td key={metric} style={{ ...styles.tableCell, ...styles.numericCell, ...(metric === 'failed' ? styles.finalCell : {}), color: count === 0 ? '#9a9a9a' : '#1f1f1f', fontWeight: 400 }}>{count.toLocaleString()}</td>;
                     })}
                   </tr>
+                  {row.result === 'Failed' && row.failureDetails?.length ? (
+                    <tr key={`${row.id}-failure-details`}>
+                      <td colSpan={7} style={{ ...styles.tableCell, height: 'auto', whiteSpace: 'normal', padding: '0 24px 12px' }}>
+                        <details>
+                          <summary style={{ cursor: 'pointer', fontWeight: 400 }}>Failure details</summary>
+                          <div style={{ display: 'grid', gap: 10, paddingTop: 10 }}>
+                            {row.failureDetails.slice(0, 3).map((failure, failureIndex) => (
+                              <div key={`${failure.status || 'unknown'}-${failure.field || failure.category}-${failureIndex}`} style={{ display: 'grid', gap: 3 }}>
+                                {failure.message ? <>
+                                  <div>ConnectWise PSA · HTTP {failure.status}</div>
+                                  <div>{failure.message}</div>
+                                  <div>{failure.count} {failure.count === 1 ? 'ticket failed' : 'tickets failed'}</div>
+                                </> : <div>{failure.status ? `ConnectWise PSA rejected the request (HTTP ${failure.status}).` : 'ConnectWise PSA rejected the request.'}</div>}
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

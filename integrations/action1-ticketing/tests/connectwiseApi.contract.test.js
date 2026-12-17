@@ -75,6 +75,65 @@ async function run() {
     transport: async () => response(400, { errors: [{ code: 'Unauthorized', message: 'synthetic private value' }] }),
     connection: baseConnection, path: '/service/boards'
   }), (error) => error.code === 'CONNECTWISE_PERMISSION_DENIED' && !error.message.includes('synthetic private value'));
+
+  const validationResponse = {
+    code: 'InvalidObject', message: 'ticket object is invalid', errors: [
+      { code: 'NotFound', message: 'Cannot find default team for board specified', resource: 'ticket', field: 'board' }
+    ]
+  };
+  await assert.rejects(() => api.request({
+    transport: async () => response(400, validationResponse), connection: baseConnection,
+    path: '/service/tickets', method: 'POST', purpose: 'createTicket'
+  }), (error) => error.code === 'CONNECTWISE_VALIDATION_ERROR'
+    && error.statusCode === 400
+    && error.diagnostic?.field === 'board'
+    && error.diagnostic?.message === 'Cannot find default team for board specified'
+    && !JSON.stringify(error).includes('InvalidObject'));
+  for (const unsafe of [
+    { ...validationResponse, errors: [{ code: 'NotFound', message: 'token=private-value', resource: 'ticket', field: 'board' }] },
+    { ...validationResponse, errors: [{ code: 'NotFound', message: 'Ticket description: DO NOT DISPLAY this content', resource: 'ticket', field: 'board' }] },
+    { ...validationResponse, errors: [{ code: 'NotFound', message: 'x'.repeat(181), resource: 'ticket', field: 'board' }] },
+    { ...validationResponse, errors: [{ code: 'NotFound', message: 'bad\nmessage', resource: 'ticket', field: 'board' }] },
+    { ...validationResponse, errors: [{ code: 'NotFound', message: 'unknown field', resource: 'ticket', field: 'team/id' }] },
+    { ...validationResponse, errors: [{ code: 'Unauthorized', message: 'denied', resource: 'ticket', field: 'board' }] }
+  ]) {
+    await assert.rejects(() => api.request({
+      transport: async () => response(400, unsafe), connection: baseConnection,
+      path: '/service/tickets', method: 'POST'
+    }), (error) => error.code !== 'CONNECTWISE_VALIDATION_ERROR' || !error.diagnostic?.message);
+  }
+  await assert.rejects(() => api.request({
+    transport: async () => response(400, { code: 'InvalidObject', errors: [{ code: 'MissingRequiredField', message: 'The summary field is required.', resource: 'ticket', field: 'summary' }] }),
+    connection: baseConnection, path: '/service/tickets', method: 'POST', purpose: 'createTicket'
+  }), (error) => error.diagnostic?.field === 'summary');
+  await assert.rejects(() => api.request({
+    transport: async () => response(400, { code: 'InvalidObject', errors: [{ code: 'Security', message: 'This company is in a status that does not allow saving Service Ticket.', resource: 'ticket', field: 'company/id' }] }),
+    connection: baseConnection, path: '/service/tickets', method: 'POST', purpose: 'createTicket'
+  }), (error) => error.diagnostic?.field === 'company/id');
+  await assert.rejects(() => api.request({
+    transport: async () => response(400, { code: 'InvalidObject', errors: [{ code: 'NotFound', message: 'Service Type 99999 not found for Service Board 1', resource: 'ticket', field: 'type/id' }] }),
+    connection: baseConnection, path: '/service/tickets', method: 'POST', purpose: 'createTicket'
+  }), (error) => error.diagnostic?.field === 'type/id');
+  const multiError = { code: 'InvalidObject', errors: [
+    { code: 'InvalidObject', message: 'unsupported', resource: 'ticket', field: 'team/id' },
+    { code: 'NotFound', message: 'Service Status 99999 not found for Service Board 1', resource: 'ticket', field: 'status/id' }
+  ] };
+  await assert.rejects(() => api.request({ transport: async () => response(400, multiError), connection: baseConnection, path: '/service/tickets', method: 'POST', purpose: 'createTicket' }),
+    (error) => error.diagnostic?.field === 'status/id' && error.diagnostic.message.length <= 180);
+  for (const body of [null, {}, { code: 'InvalidObject' }, { code: 'InvalidObject', errors: [{ code: 'UnknownCode', message: 'unsafe', resource: 'ticket', field: 'summary' }] }, 'not-json']) {
+    await assert.rejects(() => api.request({ transport: async () => response(400, body), connection: baseConnection, path: '/service/tickets', method: 'POST' }),
+      (error) => error.code === 'CONNECTWISE_HTTP_ERROR' && !error.diagnostic?.message);
+  }
+  await assert.rejects(() => api.request({
+    transport: async () => ({ status: 400, headers: { 'content-type': 'application/json' }, data: '{ malformed' }),
+    connection: baseConnection, path: '/service/tickets', method: 'POST', purpose: 'createTicket'
+  }), (error) => error.code === 'CONNECTWISE_HTTP_ERROR' && !error.diagnostic?.message);
+  for (const [status, code, category] of [[401, 'CONNECTWISE_AUTHENTICATION_FAILED', 'authentication'], [403, 'CONNECTWISE_PERMISSION_DENIED', 'authorization'], [429, 'CONNECTWISE_RATE_LIMITED', 'rate_limit'], [500, 'CONNECTWISE_SERVICE_ERROR', 'http_5xx']]) {
+    await assert.rejects(() => api.request({ transport: async () => response(status, {}), connection: baseConnection, path: '/service/tickets', method: 'POST' }),
+      (error) => error.code === code && error.diagnostic?.category === category && error.diagnostic?.statusCode === status);
+  }
+  await assert.rejects(() => api.request({ transport: async () => { throw Object.assign(new Error('raw failure'), { code: 'ECONNRESET' }); }, connection: baseConnection, path: '/service/tickets', method: 'POST', purpose: 'createTicket' }),
+    (error) => error.diagnostic?.category === 'network' && error.diagnostic?.statusCode === undefined && error.diagnostic?.operation === 'createTicket' && !error.message.includes('raw failure'));
   await assert.rejects(() => api.request({
     transport: async () => { throw Object.assign(new Error('host wrapper'), { response: { statusCode: 403, payload: 'Permission denied', responseHeaders: { 'content-type': 'text/plain' } } }); },
     connection: baseConnection, path: '/company/companies'

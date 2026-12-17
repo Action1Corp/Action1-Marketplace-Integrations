@@ -274,6 +274,7 @@ async function runTicketingSync(context, request = {}, dependencies = {}) {
       provider,
       notes: buildOrganizationFailureNotes([...collection.failures, ...eligibilityFailures], runtimeConfig.orgClientMappings)
     });
+    await appendConnectWiseFailureDetails(run, runtimeConfig.providerId, lifecycleResult.summary?.failureDetails);
     const durationMs = Date.now() - runStartedAt;
 
     await run?.setAssetsProcessed?.(assetsProcessed);
@@ -551,8 +552,21 @@ function mergeSummaries(input) {
     failed: Number(lifecycleSummary.failed || 0) + collectionFailures.length,
     bySignalType: { ...(lifecycleSummary.bySignalType || {}), ...(input.pipeline?.summary?.candidatesBySignalType || {}) },
     skippedByReason,
-    failuresByReason
+    failuresByReason,
+    failureDetails: Array.isArray(lifecycleSummary.failureDetails) ? lifecycleSummary.failureDetails.slice(0, 3).map(({ status, category, field, message, count }) => ({ ...(status ? { status } : {}), category, ...(field ? { field } : {}), ...(message ? { message } : {}), count })) : []
   };
+}
+
+async function appendConnectWiseFailureDetails(run, providerId, rows) {
+  if (!run?.appendLog || providerId !== 'connectwise-psa' || !Array.isArray(rows) || !rows.length) return;
+  const safeRows = rows.slice(0, 3).map((row) => ({
+    ...(row.status ? { status: Number(row.status) } : {}), category: String(row.category || '').slice(0, 24),
+    ...(typeof row.field === 'string' ? { field: row.field.slice(0, 32) } : {}),
+    ...(typeof row.message === 'string' ? { message: row.message.slice(0, 180) } : {}),
+    count: Number(row.count || 0)
+  })).filter((row) => (!row.status || Number.isInteger(row.status) && row.status >= 400 && row.status <= 599) && Number.isInteger(row.count) && row.count > 0);
+  if (!safeRows.length) return;
+  await run.appendLog(['CONNECTWISE_CREATE_FAILURES_BEGIN', JSON.stringify(safeRows), 'CONNECTWISE_CREATE_FAILURES_END'].join('\n'));
 }
 
 function validateRuntimeConfig(runtimeConfig) {
@@ -686,5 +700,5 @@ function sanitizeSyncError(error) {
 
 module.exports = {
   runTicketingSync,
-  __private: { filterIneligibleOrganizations, filterPendingWatermarksByLifecycleOutcome }
+  __private: { filterIneligibleOrganizations, filterPendingWatermarksByLifecycleOutcome, appendConnectWiseFailureDetails }
 };

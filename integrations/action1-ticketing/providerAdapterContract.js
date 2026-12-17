@@ -138,13 +138,42 @@ function normalizeProviderError(error, operation) {
   const safeOperation = PROVIDER_ADAPTER_OPERATIONS.includes(operation) ? operation : 'providerOperation';
   const inputCode = String(error?.code || '').trim();
   const code = /^[A-Z][A-Z0-9_]{0,63}$/.test(inputCode) ? inputCode : 'PROVIDER_OPERATION_FAILED';
+  const diagnostic = normalizeProviderDiagnostic(error?.diagnostic, safeOperation, error?.statusCode);
   return {
     code,
     message: 'The ticketing system could not complete this operation.',
     operation: safeOperation,
+    ...(diagnostic ? { statusCode: diagnostic.statusCode, diagnostic } : {}),
     retryable: error?.retryable === true,
     ambiguous: error?.ambiguous === true
   };
+}
+
+function normalizeProviderDiagnostic(value, operation, errorStatus) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.providerId !== 'connectwise-psa') return null;
+  const statusCode = Number(value.statusCode ?? errorStatus ?? (value.category === 'network' ? 0 : NaN));
+  const categories = new Set(['validation', 'authentication', 'authorization', 'rate_limit', 'http_error', 'http_5xx', 'network']);
+  if (!Number.isInteger(statusCode) || !(statusCode === 0 && value.category === 'network') && (statusCode < 400 || statusCode > 599) || !categories.has(value.category)) return null;
+  const diagnostic = { providerId: 'connectwise-psa', category: value.category, ...(statusCode ? { statusCode } : {}), operation };
+  if (value.category === 'validation') {
+    const fields = new Set(['board', 'status/id', 'type/id', 'summary', 'company/id']);
+    const message = typeof value.message === 'string' ? value.message.trim() : '';
+    if (!fields.has(value.field) || !message || message.length > 180 || /[\u0000-\u001f\u007f]/.test(message)
+      || /(?:secret|token|authorization|bearer|password|api.?key|cookie|ticket description|internal note|private.?key)/i.test(message)
+      || !isSafeConnectWiseValidationMessage(value.field, message)) return null;
+    diagnostic.field = value.field;
+    diagnostic.message = message;
+  }
+  return diagnostic;
+}
+
+function isSafeConnectWiseValidationMessage(field, message) {
+  if (field === 'board') return message === 'Cannot find default team for board specified';
+  if (field === 'status/id') return /^Service Status \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (field === 'type/id') return /^Service Type \d{1,12} not found for Service Board \d{1,12}$/i.test(message);
+  if (field === 'summary') return /^The summary field is required\.?$/i.test(message);
+  if (field === 'company/id') return /^This company is in a status that does not allow saving Service Ticket\.?$/i.test(message);
+  return false;
 }
 
 function normalizeDiscoveryQuery(value) {
