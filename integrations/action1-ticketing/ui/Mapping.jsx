@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { INITIAL_PROVIDER_ID, isUiProviderAvailable, resolveUiProvider } from './providerRegistry.js';
 import { buildMappingSavePlan, buildOrganizationMappingRows, buildPersistRows, executeMappingSavePlan, isCurrentMappingRequest, mappingOptionsForRow, normalizeMappingRows, paginateMappingRows } from './mappingState.mjs';
+import { isEligibleCompanyOption } from './providers/ConnectWiseDestinationMappingFields.jsx';
 
 function Action1OrganizationSelector({ id, label, rowIndex, options, value, disabled, onChange, openKey, setOpenKey }) {
   const open = openKey === id;
@@ -287,6 +288,7 @@ function Mapping({ integration }) {
   const provider = resolveUiProvider(activeProviderId);
   const providerAvailable = isUiProviderAvailable(provider);
   const mappingReady = providerAvailable && typeof provider?.DestinationMappingFields === 'function';
+  const availableCompanyCount = destinationOptions.filter(isEligibleCompanyOption).length;
 
   const syncMappings = (nextMappings) => {
     const normalized = normalizeMappingRows(nextMappings);
@@ -633,7 +635,7 @@ function Mapping({ integration }) {
         </p>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '0 0 2px', color: '#374151', fontSize: 13 }}>
-        <div aria-label="Discovery metadata">Active ticketing system: <strong>{provider?.label || activeProviderId}</strong><span style={{ margin: '0 8px', color: '#a3a3a3' }}>·</span><strong>{action1Organizations.length}</strong> Action1 organizations<span style={{ margin: '0 8px', color: '#a3a3a3' }}>·</span><strong>{destinationOptions.length}</strong> {provider?.label || 'destination'} companies loaded</div>
+        <div aria-label="Discovery metadata">Active ticketing system: <strong>{provider?.label || activeProviderId}</strong><span style={{ margin: '0 8px', color: '#a3a3a3' }}>·</span><strong>{action1Organizations.length}</strong> Action1 organizations<span style={{ margin: '0 8px', color: '#a3a3a3' }}>·</span><strong>{availableCompanyCount}</strong> available companies</div>
         <button className="btn-secondary" type="button" aria-label="Refresh Discovery" onClick={() => refreshDiscovery()} disabled={discovering} style={{ border: 0, background: 'transparent', color: '#0b3a8f' }}>
           <span aria-hidden="true">⟳</span> {discovering ? 'Refreshing discovery...' : 'Refresh discovery'}
         </button>
@@ -853,7 +855,7 @@ function Mapping({ integration }) {
           }} role="dialog" aria-modal="true" aria-labelledby="auto-match-title" className="glass-panel" style={{ ...styles.panel, width: 'min(640px, 100%)', maxHeight: 'min(80vh, 620px)', display: 'flex', flexDirection: 'column', background: '#fff', boxShadow: '0 18px 55px rgba(0,0,0,.22)' }}>
             <div style={{ padding: '20px 24px 14px', borderBottom: '1px solid #ececec' }}>
               <div style={{ ...styles.headingRow, alignItems: 'flex-start', marginBottom: 8 }}>
-                <div><h2 id="auto-match-title" style={styles.cardTitle}>Auto match organizations</h2><p style={{ ...styles.description, marginTop: 3 }}>{autoMatchPreview.analyzedCount} unmapped Action1 organizations analyzed against {destinationOptions.length} loaded {provider?.label || 'destination'} companies</p></div>
+                <div><h2 id="auto-match-title" style={styles.cardTitle}>Auto match organizations</h2><p style={{ ...styles.description, marginTop: 3 }}>{autoMatchPreview.analyzedCount} Action1 organizations</p></div>
               </div>
               {autoMatchPreview.complete ? <div role="tablist" aria-label="Auto Match results" style={{ display: 'inline-flex', gap: 2, padding: 4, borderRadius: 8, background: '#f0f1f3' }}>
                 {[

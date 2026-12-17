@@ -203,7 +203,8 @@ async function testConnectWiseDestinationComboboxInteraction() {
   const options = [
     { id: 'eligible-1', name: 'Northwind One', label: 'Northwind One', metadata: { eligible: true, eligibilityKnown: true } },
     { id: 'eligible-2', name: 'Southwind Two', label: 'Southwind Two', metadata: { eligible: true, eligibilityKnown: true } },
-    { id: 'ineligible', name: 'Northwind Blocked', label: 'Northwind Blocked', metadata: { eligible: false, eligibilityKnown: true } }
+    { id: 'ineligible', name: 'Northwind Blocked', label: 'Northwind Blocked', metadata: { eligible: false, eligibilityKnown: true } },
+    { id: 'unknown', name: 'Northwind Unknown', label: 'Northwind Unknown', metadata: { eligible: false, eligibilityKnown: false } }
   ];
   const component = () => {
     const [openKey, setOpenKey] = React.useState(null);
@@ -252,7 +253,7 @@ async function testConnectWiseDestinationComboboxInteraction() {
     await renderer.startEffects();
     assert.deepEqual(searches, [], 'search uses loaded options without a discovery request');
     assert.equal(view.elements.find((element) => element.props['data-mapping-combobox'])?.props['data-mapping-combobox'], true, 'the parent outside-click handler can identify the combobox boundary');
-    assert.deepEqual(view.elements.filter((element) => element.props.role === 'option').map((element) => textOf(element).trim()), ['Northwind One'], 'eligible options filter case-insensitively and blocked companies are not selectable');
+    assert.deepEqual(view.elements.filter((element) => element.props.role === 'option').map((element) => textOf(element).trim()), ['Northwind One'], 'only known eligible options are selectable');
     const outside = documentListeners.get('mousedown');
     outside?.({ target: {} });
     view = render();
@@ -764,7 +765,11 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     await harness.click('Auto Match');
     let view = harness.view();
     assert.match(view.html, /Auto match organizations/);
-    assert.match(view.html, /3 unmapped Action1 organizations analyzed/);
+    assert.match(view.html, /3 Action1 organizations/);
+    assert.doesNotMatch(view.html, /loaded .*companies/);
+    const autoMatchDialog = view.elements.find((element) => element.type === 'section' && element.props.role === 'dialog');
+    assert.equal(textOf(autoMatchDialog.props.children).includes('3 Action1 organizations'), true);
+    assert.equal(textOf(view.elements.find((element) => element.type === 'p' && textOf(element).includes('Action1 organizations') && textOf(element).startsWith('3 '))), '3 Action1 organizations');
     const previewCall = harness.calls.find((call) => call.actionId === 'preview-ticketing-mapping-auto-match');
     assert.equal(previewCall.payload.payload.providerId, 'provider-a', 'Preview preserves provider scope inside the Marketplace payload');
     assert.equal(Array.isArray(previewCall.payload.payload.draftRows), true, 'Preview sends draft rows inside the Marketplace payload');
@@ -814,6 +819,32 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     assert.equal(saved[0].action1OrgId, 'org-acme');
     assert.match(view.html, /Incomplete draft row/, 'unrelated Add Mapping draft work survives authoritative reload after Apply');
     assert.equal(harness.calls.some((call) => call.actionId === 'save-ticketing-org-destination-mapping'), false, 'Apply uses its dedicated server action and never calls manual CRUD saves');
+  } finally { await harness.close(); }
+}
+
+async function testConnectWiseAvailableCompanyCountTracksLoadedEligibility() {
+  const firstPage = [
+    { id: 'eligible-one', label: 'Eligible One', metadata: { eligible: true, eligibilityKnown: true } },
+    { id: 'blocked', label: 'Blocked', metadata: { eligible: false, eligibilityKnown: true } },
+    { id: 'unknown', label: 'Unknown', metadata: { eligible: false, eligibilityKnown: false } }
+  ];
+  const harness = await makeHarness({
+    action1Organizations: [{ id: 'org-one', name: 'One' }],
+    discovery: {
+      'provider-a': (input) => input.continuationToken
+        ? { options: [{ id: 'eligible-two', label: 'Eligible Two', metadata: { eligible: true, eligibilityKnown: true } }, { id: 'unknown-two', label: 'Unknown Two', metadata: { eligible: false, eligibilityKnown: false } }], hasMore: false, nextPageToken: null, complete: false, searchSupported: true, paginationSupported: true }
+        : { options: firstPage, hasMore: true, nextPageToken: 'offset:next', complete: false, searchSupported: true, paginationSupported: true }
+    }
+  });
+  try {
+    await harness.mount();
+    assert.match(harness.view().html, /<strong>1<\/strong> available companies/);
+    assert.doesNotMatch(harness.view().html, /<strong>3<\/strong> available companies/);
+    assert.doesNotMatch(harness.view().html, /companies loaded/);
+    await harness.click('+ Add Mapping');
+    await harness.testFieldProps.at(-1).onLoadMore();
+    await harness.settle();
+    assert.match(harness.view().html, /<strong>2<\/strong> available companies/, 'the count recalculates after another destination page loads');
   } finally { await harness.close(); }
 }
 
@@ -1245,6 +1276,7 @@ try {
   await testM2OutOfOrderDestinationSearchIsIgnored();
   await testM2UnsupportedDirectoryCapabilitiesStayExplicit();
   await testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts();
+  await testConnectWiseAvailableCompanyCountTracksLoadedEligibility();
   await testM3ApplyMultipleMatchesUsesMarketplacePayloadAndPersistsAll();
   await testM3IncompletePreviewAndProviderDriftDisableWrites();
   await testMappingUsesOnlyTheActiveProviderAndRestoresAcrossActivation();

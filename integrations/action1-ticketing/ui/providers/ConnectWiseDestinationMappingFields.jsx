@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+export function isEligibleCompanyOption(option) {
+  return option?.metadata?.eligible === true && option?.metadata?.eligibilityKnown === true;
+}
+
 export default function ConnectWiseDestinationMappingFields({
   row = {}, rowIndex = 0, options = [], selectedOption, destinationLoading = false, error = '', disabled = false,
   searchQuery = '', hasMore = false, searchSupported = true, destinationError, onSearch, onLoadMore, onChange,
@@ -25,7 +29,7 @@ export default function ConnectWiseDestinationMappingFields({
   const statusText = selectedMetadata.eligibilityKnown === false
     ? 'Eligibility could not be verified; ticket writes are blocked.'
     : selectedMetadata.eligible === false ? (selectedMetadata.eligibilityReason || 'This company cannot receive tickets.') : '';
-  const eligibleOptions = options.filter((option) => option.metadata?.eligible === true && option.metadata?.eligibilityKnown === true);
+  const eligibleOptions = options.filter(isEligibleCompanyOption);
   const filteredOptions = eligibleOptions.filter((option) => !query.trim() || `${option.name || option.label}`.toLocaleLowerCase('en-US').includes(query.trim().toLocaleLowerCase('en-US')));
   const choose = (option) => { onChange?.(String(option.id ?? option.value), option.name || option.label); setQuery(''); setOpenKey(null); triggerRef.current?.focus(); };
   return <div ref={rootRef} data-mapping-combobox style={{ position: 'relative', width: '100%', minWidth: 0 }}>
