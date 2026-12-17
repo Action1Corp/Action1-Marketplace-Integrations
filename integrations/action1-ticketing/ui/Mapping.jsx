@@ -526,7 +526,8 @@ function Mapping({ integration }) {
     setAutoMatchMessage('');
     setAutoMatchOutcome('success');
     try {
-      const data = await invokeAction(ACTIONS.previewAutoMatch, activeProviderRef.current, { draftRows: draftRowsRef.current });
+      const providerId = activeProviderRef.current;
+      const data = await invokeAction(ACTIONS.previewAutoMatch, providerId, { payload: { draftRows: draftRowsRef.current, providerId } });
       if (data.complete && activeProviderRef.current !== data.providerId) throw new Error('The active ticketing system changed. Refresh Mapping and run Auto Match again.');
       setAutoMatchPreview(data);
       setAutoMatchCategory('exact');
@@ -543,7 +544,8 @@ function Mapping({ integration }) {
     setAutoMatchError('');
     try {
       const matches = autoMatchPreview.exactMatches.filter((item) => selectedAutoMatches.includes(item.action1OrgId));
-      const data = await invokeAction(ACTIONS.applyAutoMatch, activeProviderRef.current, { matches, draftRows: draftRowsRef.current });
+      const providerId = activeProviderRef.current;
+      const data = await invokeAction(ACTIONS.applyAutoMatch, providerId, { payload: { matches, draftRows: draftRowsRef.current, providerId } });
       if (!data.complete && data.applied === undefined) throw new Error(data.message || 'Auto Match could not be completed.');
       if (data.mappings) {
         const normalizedSaved = normalizeMappingRows(data.mappings);

@@ -346,7 +346,12 @@ async function makeHarness(fixture = {}) {
       if (fixture.failAction === actionId) return makeResponse({ ok: false, message: 'Synthetic save failure.' }, false);
       const handler = actionHandlers[actionId];
       if (!handler) throw new Error(`Unexpected mapping UI request: ${actionId}`);
-      const result = await handler(context, payload);
+      // Match the Marketplace route/action boundary for Auto Match operations.
+      // The route passes req.body.payload as request.payload to the handler.
+      const request = actionId === 'preview-ticketing-mapping-auto-match' || actionId === 'apply-ticketing-mapping-auto-match'
+        ? { payload: payload.payload || {} }
+        : payload;
+      const result = await handler(context, request);
       return makeResponse(result, result.ok !== false);
     })();
     outstanding.push(request);
@@ -760,6 +765,9 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     let view = harness.view();
     assert.match(view.html, /Auto match organizations/);
     assert.match(view.html, /3 unmapped Action1 organizations analyzed/);
+    const previewCall = harness.calls.find((call) => call.actionId === 'preview-ticketing-mapping-auto-match');
+    assert.equal(previewCall.payload.payload.providerId, 'provider-a', 'Preview preserves provider scope inside the Marketplace payload');
+    assert.equal(Array.isArray(previewCall.payload.payload.draftRows), true, 'Preview sends draft rows inside the Marketplace payload');
     assert.match(view.html, /Exact matches[\s\S]*2/);
     assert.match(view.html, /Unmatched[\s\S]*1/);
     assert.match(view.html, /Ambiguous[\s\S]*0/);
@@ -795,6 +803,9 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     await exactChecks[1].props.onChange({ target: { checked: false } });
     await harness.button('Apply Matches (1)').props.onClick();
     await harness.settle();
+    const applyCall = harness.calls.find((call) => call.actionId === 'apply-ticketing-mapping-auto-match');
+    assert.equal(applyCall.payload.payload.providerId, 'provider-a', 'Apply preserves the active provider in the Marketplace payload');
+    assert.equal(applyCall.payload.payload.matches.length, 1, 'Apply sends the selected single candidate in the payload');
     view = harness.view();
     assert.match(view.html, /Applied 1 match/);
     assert.doesNotMatch(view.html, /Auto match organizations/);
@@ -803,6 +814,28 @@ async function testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts() {
     assert.equal(saved[0].action1OrgId, 'org-acme');
     assert.match(view.html, /Incomplete draft row/, 'unrelated Add Mapping draft work survives authoritative reload after Apply');
     assert.equal(harness.calls.some((call) => call.actionId === 'save-ticketing-org-destination-mapping'), false, 'Apply uses its dedicated server action and never calls manual CRUD saves');
+  } finally { await harness.close(); }
+}
+
+async function testM3ApplyMultipleMatchesUsesMarketplacePayloadAndPersistsAll() {
+  const harness = await makeHarness({
+    action1Organizations: [{ id: 'org-one', name: 'One' }, { id: 'org-two', name: 'Two' }],
+    destinationOptions: [{ id: 'dest-one', label: 'One' }, { id: 'dest-two', label: 'Two' }]
+  });
+  try {
+    await harness.mount();
+    await harness.click('Auto Match');
+    const previewCall = harness.calls.find((call) => call.actionId === 'preview-ticketing-mapping-auto-match');
+    assert.equal(previewCall.payload.payload.providerId, 'provider-a');
+    assert.deepEqual(previewCall.payload.payload.draftRows, []);
+    await harness.button('Apply Matches (2)').props.onClick();
+    await harness.settle();
+    const applyCall = harness.calls.find((call) => call.actionId === 'apply-ticketing-mapping-auto-match');
+    assert.equal(applyCall.payload.payload.providerId, 'provider-a');
+    assert.equal(applyCall.payload.payload.matches.length, 2);
+    const saved = await createDbMappingStore(harness.context, 'provider-a').list();
+    assert.deepEqual(saved.map((row) => row.action1OrgId).sort(), ['org-one', 'org-two']);
+    assert.match(harness.view().html, /Applied 2 matches/);
   } finally { await harness.close(); }
 }
 
@@ -1212,6 +1245,7 @@ try {
   await testM2OutOfOrderDestinationSearchIsIgnored();
   await testM2UnsupportedDirectoryCapabilitiesStayExplicit();
   await testM3PreviewSelectionCancelAndApplyPreserveOtherDrafts();
+  await testM3ApplyMultipleMatchesUsesMarketplacePayloadAndPersistsAll();
   await testM3IncompletePreviewAndProviderDriftDisableWrites();
   await testMappingUsesOnlyTheActiveProviderAndRestoresAcrossActivation();
   await testLabelOnlyRenameRefreshAndSixthMappingPreserveTracking();

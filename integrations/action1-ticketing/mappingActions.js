@@ -362,10 +362,11 @@ function createMappingActionHandlers(dependencies = {}) {
   }
 
   async function previewAutoMatch(context, request = {}) {
-    const selected = await withProvider(context, request);
+    const payload = request?.payload && typeof request.payload === 'object' && !Array.isArray(request.payload) ? request.payload : request;
+    const selected = await withProvider(context, payload);
     if (!selected.ok) return { ok: false, complete: false, message: selected.message, analyzedCount: 0, exactMatches: [], unmatched: [], ambiguous: [], counts: { exact: 0, unmatched: 0, ambiguous: 0 } };
     let draftRows;
-    try { draftRows = validateAutoMatchDraftRows(request.draftRows, matchLimits.maxOrganizations); } catch (error) {
+    try { draftRows = validateAutoMatchDraftRows(payload.draftRows, matchLimits.maxOrganizations); } catch (error) {
       return { ok: false, complete: false, message: error.message, analyzedCount: 0, exactMatches: [], unmatched: [], ambiguous: [], counts: { exact: 0, unmatched: 0, ambiguous: 0 } };
     }
 
@@ -402,14 +403,15 @@ function createMappingActionHandlers(dependencies = {}) {
   }
 
   async function applyAutoMatch(context, request = {}) {
-    const selected = await withProvider(context, request);
+    const payload = request?.payload && typeof request.payload === 'object' && !Array.isArray(request.payload) ? request.payload : request;
+    const selected = await withProvider(context, payload);
     const base = { applied: 0, skipped: 0, failed: 0, results: [], mappings: [] };
     if (!selected.ok) return { ok: false, complete: false, message: selected.message, ...base };
     let matches;
     let draftRows;
     try {
-      matches = validateAutoMatchCandidates(request.matches);
-      draftRows = validateAutoMatchDraftRows(request.draftRows, matchLimits.maxOrganizations);
+      matches = validateAutoMatchCandidates(payload.matches);
+      draftRows = validateAutoMatchDraftRows(payload.draftRows, matchLimits.maxOrganizations);
     } catch (error) {
       return { ok: false, complete: false, message: error.message, ...base };
     }

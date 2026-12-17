@@ -89,6 +89,26 @@ async function testApplyRevalidatesAndIsSafeWhenRepeatedOrConcurrent() {
   assert.strictEqual(harness.tables.has('action1_ticketing_signal_watermarks'), false);
 }
 
+async function testMarketplacePayloadStillRejectsInvalidSelections() {
+  const harness = makeHarness({
+    organizations: [{ id: 'org-one', name: 'One' }],
+    destinations: [{ id: 'dest-one', label: 'One' }]
+  });
+  const result = await harness.handlers.applyAutoMatch(harness.context, {
+    payload: {
+      providerId: 'provider-a',
+      draftRows: [],
+      matches: [
+        { action1OrgId: 'org-one', action1OrgName: 'One', destinationId: 'dest-one', destinationName: 'One' },
+        { action1OrgId: 'org-one', action1OrgName: 'One', destinationId: 'dest-two', destinationName: 'Two' }
+      ]
+    }
+  });
+  assert.equal(result.ok, false, 'invalid duplicate-source selections remain rejected through the Marketplace payload envelope');
+  assert.match(result.message, /duplicate or invalid identities/i);
+  assert.equal((await createDbMappingStore(harness.context, 'provider-a').list()).length, 0);
+}
+
 async function testSimultaneousDuplicateApplyRequestsRespectUniqueMappings() {
   const harness = makeHarness({ organizations: [{ id: 'org-one', name: 'One' }], destinations: [{ id: 'dest-one', label: 'One' }] });
   const originalRun = harness.context.db.run.bind(harness.context.db);
@@ -227,6 +247,7 @@ async function testApplyPreservesExistingMappingIdentityCorrelationsAndWatermark
 async function run() {
   await testPreviewTraversesCompleteDirectoryWithoutWrites();
   await testApplyRevalidatesAndIsSafeWhenRepeatedOrConcurrent();
+  await testMarketplacePayloadStillRejectsInvalidSelections();
   await testSimultaneousDuplicateApplyRequestsRespectUniqueMappings();
   await testApplyRejectsProviderDriftAndSkipsChangedDirectoryIdentity();
   await testIncompleteDiscoveryNeverReturnsUnmatchedResults();
