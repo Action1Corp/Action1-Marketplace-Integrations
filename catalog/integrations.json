@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "publishedAt": "2026-12-09T20:37:47.977Z",
+  "publishedAt": "2026-12-18T04:53:49.276Z",
   "integrations": [
     {
       "id": "action1-configuration-manager",
@@ -14,8 +14,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-action1-configuration-manager-0.1.4.tgz",
-        "sha256": "b31f11cae3e90a2f07f3ebf0445652386d7fa4797a675e8d4341f957dad4166a",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-action1-configuration-manager-0.1.4.tgz",
+        "sha256": "5dd8dfae3c19c78a42600664944175da7abaaf46332262aeccfa3f0a0845866b",
         "signatureUrl": ""
       }
     },
@@ -31,8 +31,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-action1-ticketing-1.0.0.tgz",
-        "sha256": "33189aeff340d74ebb12ebdc987999a105610ff204d6354050ba8a269a1f6833",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-action1-ticketing-1.0.0.tgz",
+        "sha256": "c210f062e7d13d01bbd6853b47b80dd7c7ab76a816b2a5446783d337e22173d5",
         "signatureUrl": ""
       }
     },
@@ -48,8 +48,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-defender-1.0.10.tgz",
-        "sha256": "b10f2d9f413aa476b2dae67d9fb0e890283211d2fcfc8df5bc7391b7f9223f7e",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-defender-1.0.10.tgz",
+        "sha256": "61e120767baad15549f77e361b69e707ace596af9817f67c36e13ff87abf6e46",
         "signatureUrl": ""
       }
     },
@@ -65,8 +65,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-entra-id-1.0.0.tgz",
-        "sha256": "431a43ace9df6d8595827d0852b9ef31788c488354b8093dd5e579dc60b931e7",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-entra-id-1.0.0.tgz",
+        "sha256": "834b46bfa2cce99179793ea6db23563a058ba3b720892dc6b96fd091fb86de93",
         "signatureUrl": ""
       }
     },
@@ -82,8 +82,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-halo-psa-1.0.0.tgz",
-        "sha256": "49521f418c8f20bec66e7cb153919f5ed8a7a85d86ad6f64e1d803b7f3bfe169",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-halo-psa-1.0.0.tgz",
+        "sha256": "663d8e9a246bdf17226f7b3cd9e5edca605316c212ae51785869a4feed5ca134",
         "signatureUrl": ""
       }
     },
@@ -99,8 +99,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-intune-1.0.24.tgz",
-        "sha256": "94391ef04356e4ae236dd6889e0d32f0148529b8920eb20fa96949a09895b8c3",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-intune-1.0.24.tgz",
+        "sha256": "974ffef6ae0f584262d903312629198df865ebbd3c0dd1120b19f018ade373c2",
         "signatureUrl": ""
       }
     },
@@ -116,8 +116,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-jira-cloud-1.0.0.tgz",
-        "sha256": "3112b8cb1e7f7f06cc5471d92c8d98feafb9e8a5293f83eaab0a58649cfc4f21",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-jira-cloud-1.0.0.tgz",
+        "sha256": "297ed8eb5007c3d3583fb92728850241f871c12c6fe5e84077924a7e22e948d6",
         "signatureUrl": ""
       }
     },
@@ -133,8 +133,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-qualys-1.0.9.tgz",
-        "sha256": "2fc59e5ae1cf3080d78093b74128dcff6a547ec0798a7b5309109eeedcdd5f90",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-qualys-1.0.9.tgz",
+        "sha256": "18e272ca0a068fb7a90eedd378ab12547745c5034dcd48f77f296ff4643d75fb",
         "signatureUrl": ""
       }
     },
@@ -150,8 +150,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-rapid7-1.0.9.tgz",
-        "sha256": "c09c447b600a2ecd6e51422ad5002e1769fe2436541fea9ebebb8dc883ded485",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-rapid7-1.0.9.tgz",
+        "sha256": "28a59708ae7d6212ba15b64ff690e4d1b1887a38cb617029b661bc5ebf27277c",
         "signatureUrl": ""
       }
     },
@@ -167,8 +167,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-splunk-0.1.23.tgz",
-        "sha256": "0f9de6e349dba08fbcaeb57c01a98ace44a950606dd8540103873de47c489083",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-splunk-0.1.23.tgz",
+        "sha256": "487bb30ba364e24f1f28d4030a43339ba1e15942acbdfb93563346daa5c06e1a",
         "signatureUrl": ""
       }
     },
@@ -184,8 +184,8 @@
       "hasDocumentation": true,
       "releaseNotesUrl": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases",
       "package": {
-        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-78/action1-integration-tenable-1.0.9.tgz",
-        "sha256": "fe6a5f1444a6154bb836a3b303592448e2357d89dc1768f5435ec6d72ff17085",
+        "url": "https://github.com/Action1Corp/Action1-Marketplace-Integrations/releases/download/integration-packages-79/action1-integration-tenable-1.0.9.tgz",
+        "sha256": "fd2006775f5669f4a12e062371d36bfc5d636c11cf602cda24a49de8ee0f7408",
         "signatureUrl": ""
       }
     }
