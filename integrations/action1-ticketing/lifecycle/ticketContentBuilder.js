@@ -1,6 +1,6 @@
 const { buildAction1EndpointUrl, buildAction1VulnerabilityConsoleUrl, buildAction1VulnerabilityListUrl, buildAction1UpdatesConsoleUrl, buildAction1AutomationHistoryUrl } = require('./action1ConsoleUrls');
 const { formatRemediationStatusLabel } = require('./statusLabelFormatter');
-const { formatTicketTimestamp } = require('./timestampFormatter');
+const { formatTicketTimestamp, formatTicketDate } = require('./timestampFormatter');
 
 const SIGNAL_TITLES = Object.freeze({
   OFFLINE: 'Endpoint offline',
@@ -112,7 +112,7 @@ function appendSignalSpecificSections(lines, signalType, candidate, matches, mat
 
   const visible = sortTopItems(signalType, matches).slice(0, TOP_ITEM_LIMIT);
   if (signalType === 'VULNERABILITY') {
-    for (const row of visible) lines.push(`- ${orDash(row?.id || row?.cveId)} | CVSS ${orDash(row?.cvssScore)} | status ${orDash(formatRemediationStatusLabel(row?.remediationStatus))} | published ${formatDateOnly(row?.publishedDate)} | deadline ${formatDateOnly(row?.remediationDeadline)}`);
+    for (const row of visible) lines.push(`- ${orDash(row?.id || row?.cveId)} | CVSS ${orDash(row?.cvssScore)} | status ${orDash(formatRemediationStatusLabel(row?.remediationStatus))} | published ${formatPublishedDate(row?.publishedDate)} | deadline ${formatDateOnly(row?.remediationDeadline)}`);
   } else if (signalType === 'UPDATE') {
     for (const row of visible) lines.push(`- ${orDash(toFriendlyPackageName(row?.packageName || row?.displayName || row?.id))} | version ${orDash(row?.version || deriveVersionFromIdentifier(row?.id))} | severity ${orDash(row?.severityLabel || row?.severity)} | SLA ${orDash(row?.remediationStatusLabel || formatRemediationStatusLabel(row?.remediationStatus))} | deadline ${formatDateOnly(row?.remediationDeadline)}${formatCvePreview(row?.securityCve)}`);
   } else if (signalType === 'AUTOMATION_FAILED') {
@@ -148,6 +148,11 @@ function formatDateOnly(raw) {
   const parts = parseDateParts(raw);
   if (!parts) return asTrimmedString(raw);
   return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function formatPublishedDate(raw) {
+  const value = asTrimmedString(raw);
+  return value ? formatTicketDate(value) : value;
 }
 
 function parseDateParts(raw) {

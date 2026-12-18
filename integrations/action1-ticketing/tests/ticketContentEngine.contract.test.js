@@ -95,6 +95,47 @@ function testVulnerabilityAndUpdateOrderingCapsAndLinks() {
   assert.strictEqual(updateIssueUrl.searchParams.get('org'), 'org/1');
 }
 
+function testVulnerabilityPublishedDatesUseDateOnlyDisplayFormat() {
+  const candidate = endpointCandidate('VULNERABILITY', { signal: {
+    matchedCount: 2,
+    matchedItemsPreview: [
+      { id: 'CVE-2027-1', cvssScore: 9.8, publishedDate: '2027-02-12', remediationDeadline: '2027-03-01' },
+      { id: 'CVE-2027-2', cvssScore: 8.1, publishedDate: '2026-11-07', remediationDeadline: '2027-03-02' }
+    ]
+  } });
+  const content = buildTicketContentFromCandidate({ candidate });
+  assert(content.details.includes('published Feb 12, 2027 | deadline 2027-03-01'));
+  assert(content.details.includes('published Nov 7, 2026 | deadline 2027-03-02'));
+}
+
+function testGroupedAutomationRunTimesUseSharedFormatterInTextAndHtml() {
+  const candidate = {
+    routing: { action1OrgName: 'Org One' },
+    signal: { type: 'AUTOMATION_FAILED' },
+    grouped: { issueMetadata: {
+      automationName: 'Nightly',
+      startedAt: '2026-12-17_21-01-00',
+      endedAt: '2026-12-18_03-02-34'
+    }, impactedEndpointCount: 0, impactedEndpoints: [] }
+  };
+  const content = buildGroupedTicketContentFromCandidate({ candidate });
+  for (const output of [content.details, content.detailsHtml]) {
+    assert(output.includes('Dec 17, 2026, 21:01'));
+    assert(output.includes('Dec 18, 2026, 03:02'));
+    assert(!output.includes('2026-12-17_21-01-00'));
+    assert(!output.includes('2026-12-18_03-02-34'));
+  }
+
+  const malformed = buildGroupedTicketContentFromCandidate({ candidate: {
+    ...candidate,
+    grouped: { ...candidate.grouped, issueMetadata: { startedAt: 'not-a-date', endedAt: '' } }
+  } });
+  assert(malformed.details.includes('Started: not-a-date'));
+  assert(!malformed.details.includes('Ended:'));
+  assert(malformed.detailsHtml.includes('<strong>Started:</strong> not-a-date'));
+  assert(!malformed.detailsHtml.includes('<strong>Ended:</strong>'));
+}
+
 function testAutomationContentAndTitleCap() {
   const content = buildTicketContentFromCandidate({
     candidate: endpointCandidate('AUTOMATION_FAILED', { endpoint: { id: 'ep-1', name: 'E'.repeat(300) }, signal: { matchedCount: 1, matchedItemsPreview: [{ instanceName: '<Job>', failureTime: '2026-06-01_12-00-00', status: 'Error', actionName: 'Script', percentCompleted: 80, description: '<failed & unsafe>' }] } }),
@@ -142,5 +183,7 @@ function testGroupedContentPreservesIdentityFactsOrderCapAndBranding() {
 testEndpointSignalContentAndSafeEncoding();
 testApprovedSummaryNamesForAllSupportedModes();
 testVulnerabilityAndUpdateOrderingCapsAndLinks();
+testVulnerabilityPublishedDatesUseDateOnlyDisplayFormat();
+testGroupedAutomationRunTimesUseSharedFormatterInTextAndHtml();
 testAutomationContentAndTitleCap();
 testGroupedContentPreservesIdentityFactsOrderCapAndBranding();

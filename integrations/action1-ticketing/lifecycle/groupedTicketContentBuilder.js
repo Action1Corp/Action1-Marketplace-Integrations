@@ -90,8 +90,8 @@ function appendSignalDetails(lines, signalType, issueMetadata) {
   if (signalType === 'AUTOMATION_FAILED') {
     pushField(lines, 'Automation', issueMetadata.automationName || issueMetadata.instanceName);
     pushField(lines, 'Status', issueMetadata.status);
-    pushField(lines, 'Started', issueMetadata.startedAt || issueMetadata.startTime);
-    pushField(lines, 'Ended', issueMetadata.endedAt || issueMetadata.endTime);
+    pushField(lines, 'Started', formatOptionalTimestamp(issueMetadata.startedAt || issueMetadata.startTime));
+    pushField(lines, 'Ended', formatOptionalTimestamp(issueMetadata.endedAt || issueMetadata.endTime));
   }
 }
 
@@ -164,6 +164,16 @@ function groupedProblemLinkLabel(signalType) {
 function pushField(lines, label, value) {
   const s = asTrimmedString(value);
   if (s) lines.push(`${label}: ${s}`);
+}
+
+function formatOptionalTimestamp(value) {
+  const timestamp = asTrimmedString(value);
+  return timestamp ? formatTicketTimestamp(timestamp) : '';
+}
+
+function formatOptionalTimestamp(value) {
+  const timestamp = asTrimmedString(value);
+  return timestamp ? formatTicketTimestamp(timestamp) : '';
 }
 
 function normalizeVisibleLimit(value) {
@@ -241,8 +251,8 @@ function appendSignalDetailsHtml(out, signalType, issueMetadata) {
   } else if (signalType === 'AUTOMATION_FAILED') {
     pairs.push(['Automation', issueMetadata.automationName || issueMetadata.instanceName]);
     pairs.push(['Status', issueMetadata.status]);
-    pairs.push(['Started', issueMetadata.startedAt || issueMetadata.startTime]);
-    pairs.push(['Ended', issueMetadata.endedAt || issueMetadata.endTime]);
+    pairs.push(['Started', formatOptionalTimestamp(issueMetadata.startedAt || issueMetadata.startTime)]);
+    pairs.push(['Ended', formatOptionalTimestamp(issueMetadata.endedAt || issueMetadata.endTime)]);
   }
 
   for (const [label, value] of pairs) {

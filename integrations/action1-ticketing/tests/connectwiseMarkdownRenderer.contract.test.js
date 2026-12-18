@@ -38,7 +38,7 @@ function testStandaloneSignalMarkdown() {
       matchedItemsPreview: signalType === 'UPDATE'
         ? [{ id: 'KB_2026 (Preview)', packageName: 'Update [One] (x)_*', version: '13.1', severity: 'Moderate', remediationDeadline: '2027-02-12' }]
         : signalType === 'VULNERABILITY'
-          ? [{ id: 'CVE-2026-1234', cvssScore: 8.1, severity: 'High', remediationDeadline: '2026-10-20_22-17-36' }]
+          ? [{ id: 'CVE-2026-1234', cvssScore: 8.1, severity: 'High', publishedDate: '2027-02-12', remediationDeadline: '2026-10-20_22-17-36' }]
           : [{ instanceName: 'Job [One] (x)_*', failureTime: '2026-11-07_13-17-57', status: 'Error', description: 'failed [step] (retry)_*' }]
     });
     const content = buildTicketContentFromCandidate({ candidate: data, action1BaseUrl: baseUrl });
@@ -61,6 +61,7 @@ function testStandaloneSignalMarkdown() {
       assert.strictEqual(url.searchParams.get('filter'), 'CVE-2026-1234');
       assert.strictEqual(url.searchParams.get('org'), 'org/1');
       assert(markdown.includes('deadline Oct 20, 2026'));
+      assert(markdown.includes('published Feb 12, 2027'), 'vulnerability Published Date uses the shared date-only format');
     }
     if (signalType === 'UPDATE') assert(markdown.includes('deadline Feb 12, 2027'));
     if (signalType === 'UPDATE') {
@@ -127,6 +128,9 @@ function testGroupedMarkdownLinksAndTimestamp() {
     assert(!rendered.includes(' — '), `${signalType} grouped endpoint details use short separators`);
     if (signalType === 'UPDATE') assert(rendered.includes('**SLA deadline:** Feb 12, 2027'));
     if (signalType === 'AUTOMATION_FAILED') {
+      assert(rendered.includes('**Started:** Nov 7, 2026, 12:17'));
+      assert(rendered.includes('**Ended:** Nov 7, 2026, 13:17'));
+      assert(!rendered.includes('2026-11-07_12-17-57'));
       assert.match(rendered, / - Status: Failed - Time: Nov 7, 2026, 13:17 - Description: Task/);
       assert(!rendered.includes(' — '));
     }
