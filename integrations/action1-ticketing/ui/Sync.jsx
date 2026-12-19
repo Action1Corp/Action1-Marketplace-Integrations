@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { INITIAL_PROVIDER_ID, resolveUiProvider } from './providerRegistry.js';
 import { deriveSyncCurrentStatus, isRunNowDisabled, isSchedulerDraftDirty } from './syncUiState.mjs';
+import { extractApplicationOutcome } from '../historyViewModel.mjs';
 
 const SYNC_ACTION_ID = 'sync';
 const DEFAULT_INTERVAL_HOURS = '24';
@@ -325,6 +326,7 @@ function normalizeRunStatus(rawStatus) {
 
 function statusTone(status) {
   if (status === 'Completed') return { background: '#DCFCE7', color: '#166534' };
+  if (status === 'Warning') return { background: '#FEF3C7', color: '#92400E' };
   if (status === 'Running') return { background: '#DBEAFE', color: '#1D4ED8' };
   if (status === 'Interrupted') return { background: '#FEF3C7', color: '#92400E' };
   if (status === 'Failed') return { background: '#FEE2E2', color: '#B91C1C' };
@@ -693,7 +695,7 @@ function Sync({ integration }) {
   }
 
   const currentStatusTone = statusTone(currentStatus);
-  const resultStatus = normalizeRunStatus(lastFinishedRun?.status);
+  const resultStatus = extractApplicationOutcome(lastFinishedRun?.details) || normalizeRunStatus(lastFinishedRun?.status);
   const resultTone = statusTone(resultStatus);
   const scheduleTone = statusTone(savedSchedule.enabled ? 'Completed' : 'Not started');
   const scheduleOptions = schedulerDraft.custom

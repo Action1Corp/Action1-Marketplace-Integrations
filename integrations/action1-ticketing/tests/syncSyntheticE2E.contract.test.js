@@ -701,7 +701,60 @@ async function runWatermarkAndFailureCoverage() {
     const partialResult = await partial.execute();
     assert.strictEqual(partialResult.summary.created, 1, 'a collection failure for one organization does not block another');
     assert.ok(partialResult.summary.failed >= 1);
+    assert.equal(partialResult.applicationOutcome, 'Warning');
+    assert.equal(partialResult.ok, false, 'partial Warning preserves Marketplace failure semantics');
     assert.deepStrictEqual(partial.connectWiseRequests.filter((row) => row.method === 'POST' && row.path === '/service/tickets').map((row) => row.body.company.id), [13]);
+  });
+
+  await syntheticScenario('Action1 collection isolates signal datasets and records Warning', async () => {
+    const harness = makeHarness({ ...signalSettings('VULNERABILITY', { TicketingUpdateEnabled: 'true', TicketingUpdateSeverities: 'CRITICAL', TicketingUpdateRemediationStatuses: 'OVERDUE', TicketingAutomationFailedEnabled: 'true', TicketingAutomationFailedLookbackHours: '24' }) }, 201, {
+      action1Request: ({ url }) => url.pathname === `/api/3.0/vulnerabilities/${ORG_ID}` ? response(500, { error: 'must not persist' }) : undefined
+    });
+    const result = await harness.execute();
+    assert.equal(result.ok, false, 'Marketplace failure semantics are preserved');
+    assert.equal(result.applicationOutcome, 'Warning');
+    const paths = harness.action1Requests.map((row) => row.path);
+    assert(paths.indexOf(`/api/3.0/vulnerabilities/${ORG_ID}`) < paths.indexOf(`/api/3.0/updates/${ORG_ID}`));
+    assert(paths.some((path) => path === `/api/3.0/updates/${ORG_ID}`), 'UPDATE runs after vulnerability failure');
+    assert(paths.some((path) => path.startsWith('/api/3.0/automations/instances/')), 'automation collection runs after vulnerability failure');
+    assert.equal(result.summary.failed, 1, 'one failed stage contributes one failure');
+    assert.equal(result.collection.failures[0].stage, 'VULNERABILITY');
+    assert.equal(result.collection.failures[0].status, 500);
+    assert(!JSON.stringify(result).includes('must not persist'));
+  });
+
+  await syntheticScenario('Endpoint failure blocks dependent collection once', async () => {
+    const harness = makeHarness(signalSettings('VULNERABILITY'), 201, {
+      action1Request: ({ url }) => url.pathname.includes('/endpoints/managed/') ? response(500, { error: 'failed' }) : undefined
+    });
+    const result = await harness.execute();
+    assert.equal(result.ok, false);
+    assert.equal(result.summary.failed, 1);
+    assert.equal(result.collection.failures[0].stage, 'ENDPOINTS');
+    assert.equal(harness.action1Requests.some((row) => row.path === `/api/3.0/vulnerabilities/${ORG_ID}`), false);
+  });
+
+  await syntheticScenario('UPDATE failure preserves vulnerability and automation collection', async () => {
+    const harness = makeHarness(signalSettings('VULNERABILITY', { TicketingUpdateEnabled: 'true', TicketingUpdateSeverities: 'CRITICAL', TicketingUpdateRemediationStatuses: 'OVERDUE', TicketingAutomationFailedEnabled: 'true', TicketingAutomationFailedLookbackHours: '24' }), 201, {
+      action1Request: ({ url }) => url.pathname === `/api/3.0/updates/${ORG_ID}` ? response(500, {}) : undefined
+    });
+    const result = await harness.execute();
+    const paths = harness.action1Requests.map((row) => row.path);
+    assert.equal(result.collection.failures[0].stage, 'UPDATE');
+    assert(paths.includes(`/api/3.0/vulnerabilities/${ORG_ID}`));
+    assert(paths.some((path) => path.startsWith(`/api/3.0/automations/instances/${ORG_ID}`)));
+    assert.equal(result.applicationOutcome, 'Warning');
+  });
+
+  await syntheticScenario('Automation failure does not discard collected signal datasets or advance watermark', async () => {
+    const harness = makeHarness(signalSettings('VULNERABILITY', { TicketingUpdateEnabled: 'true', TicketingUpdateSeverities: 'CRITICAL', TicketingUpdateRemediationStatuses: 'OVERDUE', TicketingAutomationFailedEnabled: 'true', TicketingAutomationFailedLookbackHours: '24' }), 201, {
+      action1Request: ({ url }) => url.pathname === `/api/3.0/automations/instances/${ORG_ID}` ? response(500, {}) : undefined
+    });
+    const result = await harness.execute();
+    assert.equal(result.collection.failures[0].stage, 'AUTOMATION_FAILED');
+    assert(harness.action1Requests.some((row) => row.path === `/api/3.0/vulnerabilities/${ORG_ID}`));
+    assert(harness.action1Requests.some((row) => row.path === `/api/3.0/updates/${ORG_ID}`));
+    assert.equal(harness.memory.tables.get('action1_ticketing_signal_watermarks')?.length || 0, 0);
   });
 
   await syntheticScenario('ConnectWise auth, timeout, 429 and 5xx create failures', async () => {
@@ -720,6 +773,7 @@ async function runWatermarkAndFailureCoverage() {
       const harness = makeHarness({}, 201, { connectWiseRequest: ({ path, method }) => path === '/service/tickets' && method === 'POST' ? { status, data: { code: 'synthetic failure' } } : undefined });
       const result = await harness.execute();
       assert.strictEqual(result.summary.failed, 1, `${status} CREATE result is reported as failure`);
+      assert.strictEqual(result.applicationOutcome, 'Failed', 'all attempted CREATE operations failing is Failed');
       assert.strictEqual(harness.connectWiseRequests.filter((row) => row.method === 'POST' && row.path === '/service/tickets').length, 1, `${status} CREATE is not retried automatically`);
       assert.strictEqual((harness.memory.tables.get('action1_ticketing_endpoint_correlations') || []).length, 0);
     }
@@ -730,6 +784,7 @@ async function run() {
   // CREATE and payload/link contract through the exported production Sync action.
   const first = await createScenario();
   assert.strictEqual(first.result.ok, true, `production Sync completes the valid synthetic run: ${JSON.stringify({ result: first.result, requests: first.connectWiseRequests })}`);
+  assert.strictEqual(first.result.applicationOutcome, 'Completed', 'fully successful Sync is displayed as Completed');
   assert.strictEqual(first.result.providerId, PROVIDER_ID, 'saved provider selection is resolved');
   assert.strictEqual(Object.hasOwn(first.settings, 'TicketingTicketTypeId'), false, 'realistic provider-owned fixture has no legacy Halo ticket type setting');
   assert.strictEqual(Object.hasOwn(first.settings, 'TicketingClosedStatusIds'), false, 'realistic provider-owned fixture has no legacy Halo closed status setting');
@@ -773,6 +828,7 @@ async function run() {
   assert.strictEqual(repeatResult.summary.created, 0, 'repeat sync does not create another ticket');
   assert.strictEqual(repeatResult.summary.updated, 0, 'unchanged open ticket follows lifecycle content comparison and is not rewritten');
   assert.strictEqual(repeatResult.summary.skipped, 1, 'existing open unchanged ticket is skipped');
+  assert.strictEqual(repeatResult.applicationOutcome, 'Completed', 'all-skipped Sync remains Completed');
   assert.strictEqual(repeat.connectWiseRequests.filter((call) => call.method === 'POST' && call.path === '/service/tickets').length, 0, 'repeat has no ticket creation POST');
 
   // Incomplete provider route fails preflight before collection or correlation writes.

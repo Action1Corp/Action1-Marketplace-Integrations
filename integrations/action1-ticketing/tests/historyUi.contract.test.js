@@ -85,7 +85,13 @@ async function run() {
   assert.equal(successfulFailureRow.failureDetails.length, 2, 'safe details remain parseable without changing successful run status');
   const noDiagnosticsRow = historyViewModel.buildHistoryRows([{ id: 113, status: 'Failed', details: '12:00:00 - unrelated provider message' }])[0];
   assert.deepStrictEqual(noDiagnosticsRow.failureDetails, [], 'failed runs without diagnostic markers have no failure details');
-  assert(historySource.includes("row.result === 'Failed' && row.failureDetails?.length"), 'valid diagnostics render for failed rows without requiring provider attribution');
+  const warningRow = historyViewModel.buildHistoryRows([{ id: 114, status: 'Failed', details: 'ACTION1_TICKETING_OUTCOME: Warning\nACTION1_TICKETING_COLLECTION_FAILURES_BEGIN\n[{"organization":"Silverline Energy","stage":"UPDATE","status":500,"category":"http_5xx","reason":"collection_failed"}]\nACTION1_TICKETING_COLLECTION_FAILURES_END' }])[0];
+  assert.equal(warningRow.result, 'Warning', 'application Warning marker is displayed while Marketplace status remains Failed');
+  assert.equal(warningRow.marketplaceStatus, 'Failed', 'underlying Marketplace failure remains available');
+  assert.equal(warningRow.failureDetails[0].organization, 'Silverline Energy', 'safe Action1 failure attribution is parsed');
+  assert.equal(warningRow.failureDetails[0].stage, 'UPDATE', 'Action1 collection stage is parsed');
+  assert.equal(warningRow.failureDetails[0].status, 500, 'Action1 HTTP status is parsed');
+  assert(historySource.includes("row.failureDetails?.length"), 'valid diagnostics render for rows with bounded failure details');
   const connectWiseFailureRows = historyViewModel.buildHistoryRows([{
     id: 109, status: 'Failed', details: [
       'ACTION1_TICKETING_SYNC_SUMMARY_BEGIN', 'failed: 3', 'ACTION1_TICKETING_SYNC_SUMMARY_END',

@@ -142,6 +142,7 @@ const styles = {
 
 function resultTone(result) {
   if (result === 'Completed') return { color: '#1e6b34', fontWeight: 600 };
+  if (result === 'Warning') return { color: '#92400E', fontWeight: 600 };
   if (result === 'Running') return { color: '#1D4ED8', fontWeight: 600 };
   if (result === 'Interrupted') return { color: '#92400E' };
   if (result === 'Failed') return { color: '#B91C1C' };
@@ -248,21 +249,26 @@ function History({ integration }) {
                       return <td key={metric} style={{ ...styles.tableCell, ...styles.numericCell, ...(metric === 'failed' ? styles.finalCell : {}), color: count === 0 ? '#9a9a9a' : '#1f1f1f', fontWeight: 400 }}>{count.toLocaleString()}</td>;
                     })}
                   </tr>
-                  {row.result === 'Failed' && row.failureDetails?.length ? (
+                  {row.failureDetails?.length ? (
                     <tr key={`${row.id}-failure-details`}>
                       <td colSpan={7} style={{ ...styles.tableCell, height: 'auto', whiteSpace: 'normal', padding: '0 24px 12px' }}>
                         <details>
                           <summary style={{ cursor: 'pointer', fontWeight: 400 }}>Failure details</summary>
                           <div style={{ display: 'grid', gap: 10, paddingTop: 10 }}>
                             {row.failureDetails.slice(0, 3).map((failure, failureIndex) => (
-                              <div key={`${failure.status || 'unknown'}-${failure.field || failure.category}-${failureIndex}`} style={{ display: 'grid', gap: 3 }}>
-                                {failure.message ? <>
+                              <div key={`${failure.status || 'unknown'}-${failure.field || failure.stage || failure.category}-${failureIndex}`} style={{ display: 'grid', gap: 3 }}>
+                                {failure.kind === 'action1' ? <>
+                                  <div>{failure.organization} · {({ ENDPOINTS: 'Endpoints', VULNERABILITY: 'Vulnerabilities', UPDATE: 'Missing Updates', AUTOMATION_FAILED: 'Automation Failures', COLLECTION: 'Collection' })[failure.stage]}</div>
+                                  <div>Action1 API{failure.status ? ` · HTTP ${failure.status}` : ''}</div>
+                                  <div>Collection failed</div>
+                                </> : failure.message ? <>
                                   <div>ConnectWise PSA · HTTP {failure.status}</div>
                                   <div>{failure.message}</div>
                                   <div>{failure.count} {failure.count === 1 ? 'ticket failed' : 'tickets failed'}</div>
                                 </> : <div>{failure.status ? `ConnectWise PSA rejected the request (HTTP ${failure.status}).` : 'ConnectWise PSA rejected the request.'}</div>}
                               </div>
                             ))}
+                            {row.failureDetailsRemaining > 0 && <div>{row.failureDetailsRemaining} more failure reasons</div>}
                           </div>
                         </details>
                       </td>

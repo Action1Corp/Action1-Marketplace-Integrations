@@ -4,6 +4,8 @@ const LEGACY_SUMMARY_BLOCK_BEGIN = 'HALO_PSA_SYNC_SUMMARY_BEGIN';
 const LEGACY_SUMMARY_BLOCK_END = 'HALO_PSA_SYNC_SUMMARY_END';
 const CONNECTWISE_FAILURES_BEGIN = 'CONNECTWISE_CREATE_FAILURES_BEGIN';
 const CONNECTWISE_FAILURES_END = 'CONNECTWISE_CREATE_FAILURES_END';
+const ACTION1_FAILURES_BEGIN = 'ACTION1_TICKETING_COLLECTION_FAILURES_BEGIN';
+const ACTION1_FAILURES_END = 'ACTION1_TICKETING_COLLECTION_FAILURES_END';
 const SAFE_FAILURE_CATEGORIES = new Set(['validation', 'authentication', 'authorization', 'rate_limit', 'http_error', 'http_5xx', 'network']);
 const SAFE_FAILURE_FIELDS = new Set(['board', 'status/id', 'type/id', 'summary', 'company/id']);
 const SUSPICIOUS_FAILURE_TEXT = /(?:secret|token|authorization|bearer|password|api.?key|cookie|ticket description|internal note|private.?key)/i;
@@ -85,11 +87,15 @@ export function buildHistoryRows(rows) {
     const totals = extractTotals(row?.details);
     const normalizedDetails = normalizeDetailsPayload(row?.details);
     const provider = extractProviderAttribution(row?.details, normalizedDetails.text);
+    const failureDetails = extractFailureDetails(normalizedDetails.text);
 
+    const marketplaceStatus = normalizeRunStatus(row?.status);
+    const outcome = extractApplicationOutcome(normalizedDetails.text);
     return {
       id: row?.id ?? null,
       started: formatDateTime(row?.timestamp),
-      result: normalizeRunStatus(row?.status),
+      result: outcome || marketplaceStatus,
+      marketplaceStatus,
       created: totals.created,
       updated: totals.updated,
       skipped: totals.skipped,
@@ -99,7 +105,8 @@ export function buildHistoryRows(rows) {
       providerId: provider.providerId,
       providerLabel: provider.providerLabel,
       details: normalizedDetails.text,
-      failureDetails: extractFailureDetails(normalizedDetails.text),
+      failureDetails,
+      failureDetailsRemaining: Number(failureDetails.remaining || 0),
       assetsProcessed: Number(row?.assets_processed || 0)
     };
   });
@@ -109,15 +116,49 @@ export function extractFailureDetails(detailsText) {
   const text = String(detailsText || '');
   const start = text.indexOf(CONNECTWISE_FAILURES_BEGIN);
   const end = text.indexOf(CONNECTWISE_FAILURES_END, start + CONNECTWISE_FAILURES_BEGIN.length);
-  if (start < 0 || end < 0) return [];
+  const action1Start = text.indexOf(ACTION1_FAILURES_BEGIN);
+  const action1End = text.indexOf(ACTION1_FAILURES_END, action1Start + ACTION1_FAILURES_BEGIN.length);
+  let action1 = [];
+  let remaining = 0;
+  if (action1Start >= 0 && action1End >= 0) {
+    try {
+      const parsed = JSON.parse(text.slice(action1Start + ACTION1_FAILURES_BEGIN.length, action1End).trim());
+      const rows = Array.isArray(parsed) ? parsed : parsed?.items;
+      remaining = Number.isInteger(parsed?.remaining) && parsed.remaining > 0 ? parsed.remaining : 0;
+      action1 = (Array.isArray(rows) ? rows : []).map(normalizeAction1Failure).filter(Boolean).slice(0, 3);
+    } catch { action1 = []; }
+  }
+  if (start < 0 || end < 0) { if (action1.length) action1.remaining = remaining; return action1; }
   const json = text.slice(start + CONNECTWISE_FAILURES_BEGIN.length, end).trim();
   try {
     const parsed = JSON.parse(json);
     if (!Array.isArray(parsed)) return [];
-    return parsed.map(normalizeFailureDetail).filter(Boolean).slice(0, 3);
+    const connectWise = parsed.map(normalizeFailureDetail).filter(Boolean).slice(0, 3);
+    const allDetails = [...action1, ...connectWise];
+    const combined = allDetails.slice(0, 3);
+    combined.remaining = remaining + Math.max(0, allDetails.length - combined.length);
+    return combined;
   } catch {
     return [];
   }
+}
+
+function normalizeAction1Failure(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const organization = String(value.organization || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+  const stage = String(value.stage || '');
+  const category = String(value.category || '');
+  const status = value.status === undefined ? null : Number(value.status);
+  if (!organization || !['ENDPOINTS', 'VULNERABILITY', 'UPDATE', 'AUTOMATION_FAILED', 'COLLECTION'].includes(stage)
+    || !['rate_limit', 'http_5xx', 'http_error', 'network', 'collection_error'].includes(category)
+    || (status !== null && (!Number.isInteger(status) || status < 400 || status > 599))) return null;
+  return { kind: 'action1', organization, stage, ...(status ? { status } : {}), category, reason: 'collection_failed' };
+}
+
+export function extractApplicationOutcome(text) {
+  const match = String(text || '').match(/(?:^|\r?\n)(?:\d{2}:\d{2}:\d{2} - )?ACTION1_TICKETING_OUTCOME:\s*(Completed|Warning|Failed)(?:\r?\n|$)/i);
+  if (!match) return '';
+  return match[1][0].toUpperCase() + match[1].slice(1).toLowerCase();
 }
 
 function normalizeFailureDetail(value) {

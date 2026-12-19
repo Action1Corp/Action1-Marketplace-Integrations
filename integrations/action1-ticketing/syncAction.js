@@ -70,6 +70,7 @@ async function runTicketingSync(context, request = {}, dependencies = {}) {
 
       return {
         ok: true,
+        applicationOutcome: 'Completed',
         message: 'Action1 Ticketing sync completed: no signals are enabled.',
         details,
         providerId: provider.providerId,
@@ -269,12 +270,15 @@ async function runTicketingSync(context, request = {}, dependencies = {}) {
       lifecycleResult,
       collectionFailures: [...collection.failures, ...eligibilityFailures]
     });
+    const applicationOutcome = classifySyncOutcome({ summary, collection, lifecycleResult });
     const assetsProcessed = Number(pipeline.summary?.endpointsSeen || 0);
     const details = buildRunDetails(summary, {
       provider,
+      outcome: applicationOutcome,
       notes: buildOrganizationFailureNotes([...collection.failures, ...eligibilityFailures], runtimeConfig.orgClientMappings)
     });
     await appendConnectWiseFailureDetails(run, runtimeConfig.providerId, lifecycleResult.summary?.failureDetails);
+    await appendAction1CollectionFailureDetails(run, collection.failures, runtimeConfig.orgClientMappings);
     const durationMs = Date.now() - runStartedAt;
 
     await run?.setAssetsProcessed?.(assetsProcessed);
@@ -296,6 +300,7 @@ async function runTicketingSync(context, request = {}, dependencies = {}) {
 
     return {
       ok: summary.failed === 0,
+      applicationOutcome,
       message: summary.failed === 0 ? 'Action1 Ticketing sync completed.' : 'Action1 Ticketing sync completed with failures.',
       details,
       providerId: provider.providerId,
@@ -304,7 +309,8 @@ async function runTicketingSync(context, request = {}, dependencies = {}) {
       assetsProcessed,
       collection: {
         organizationsSeen: collection.action1Organizations.length,
-        orgFailures: collection.failures.length + eligibilityFailures.length
+        orgFailures: collection.failures.length + eligibilityFailures.length,
+        failures: [...collection.failures, ...eligibilityFailures]
       }
     };
   } catch (error) {
@@ -338,6 +344,7 @@ function createPreflightFailure(message, provider) {
   const summary = emptySummary();
   return {
     ok: false,
+    applicationOutcome: 'Failed',
     message,
     details: buildRunDetails(summary, { notes: [message], provider }),
     providerId: provider.providerId,
@@ -358,6 +365,7 @@ async function collectMarketplaceDatasets(input) {
   };
   const failures = [];
   const pendingWatermarks = [];
+  let successfulSignalStages = 0;
 
   for (const mapping of runtimeConfig.orgClientMappings) {
     const action1OrgId = String(mapping.action1OrgId || '').trim();
@@ -368,55 +376,70 @@ async function collectMarketplaceDatasets(input) {
       destinationId: String(mapping.destinationId || '')
     });
 
-    try {
-      await orgLogger.info(`Collecting Action1 data for ${mapping.action1OrgName || action1OrgId}.`);
-      const orgStartedAt = Date.now();
-      let endpoints = [];
-      let vulnerabilities = [];
-      let updates = [];
-      let automationFailed = [];
-      const automationMeta = {};
+    await orgLogger.info(`Collecting Action1 data for ${mapping.action1OrgName || action1OrgId}.`);
+    const orgStartedAt = Date.now();
+    let endpoints = [];
+    let vulnerabilities = [];
+    let updates = [];
+    let automationFailed = [];
+    const automationMeta = {};
 
-      if (executionPlan.collectEndpoints) {
+    if (executionPlan.collectEndpoints) {
         await orgLogger.debug('Fetching Action1 endpoints.');
-        endpoints = await action1Client.listEndpoints(action1OrgId, { context, runId: `sync-endpoints-${action1OrgId}` });
-        action1EndpointsByOrg[action1OrgId] = endpoints;
-        await orgLogger.debug('Action1 endpoints collected.', {
-          endpoints: Array.isArray(endpoints) ? endpoints.length : 0
-        });
-      } else {
+        try {
+          endpoints = await action1Client.listEndpoints(action1OrgId, { context, runId: `sync-endpoints-${action1OrgId}` });
+          action1EndpointsByOrg[action1OrgId] = endpoints;
+          if (executionPlan.enabledSignals.some((signal) => ['OFFLINE', 'REBOOT_REQUIRED'].includes(signal))) successfulSignalStages += 1;
+          await orgLogger.debug('Action1 endpoints collected.', { endpoints: Array.isArray(endpoints) ? endpoints.length : 0 });
+        } catch (error) {
+          failures.push(buildCollectionFailure(mapping, 'ENDPOINTS', error));
+          await logCollectionFailure(orgLogger, mapping, 'ENDPOINTS', error);
+          continue;
+        }
+    } else {
         await orgLogger.info('Skipping Action1 endpoint collection because no enabled signals require endpoint data.');
-      }
+    }
 
-      if (executionPlan.collectVulnerability) {
+    if (executionPlan.collectVulnerability) {
         await orgLogger.debug('Fetching Action1 vulnerabilities.');
+      try {
         vulnerabilities = await action1Client.listVulnerabilityFindingsByOrg(action1OrgId, {
-          context,
-          runId: `sync-vuln-${action1OrgId}`,
-          filter: runtimeConfig.signalFilters?.vulnerability
+          context, runId: `sync-vuln-${action1OrgId}`, filter: runtimeConfig.signalFilters?.vulnerability
         });
+        signalDatasets.vulnerabilitiesByEndpoint[action1OrgId] = groupSignalRowsByEndpoint(vulnerabilities);
+        successfulSignalStages += 1;
+      } catch (error) {
+        failures.push(buildCollectionFailure(mapping, 'VULNERABILITY', error));
+        await logCollectionFailure(orgLogger, mapping, 'VULNERABILITY', error);
+      }
         await orgLogger.debug('Action1 vulnerabilities collected.', {
           rows: Array.isArray(vulnerabilities) ? vulnerabilities.length : 0
         });
-      } else {
+    } else {
         await orgLogger.info('Skipping Action1 vulnerability collection because VULNERABILITY is disabled.');
-      }
+    }
 
-      if (executionPlan.collectUpdate) {
+    if (executionPlan.collectUpdate) {
         await orgLogger.debug('Fetching Action1 missing updates.');
+      try {
         updates = await action1Client.listMissingUpdatesByOrg(action1OrgId, {
-          context,
-          runId: `sync-updates-${action1OrgId}`,
-          filter: runtimeConfig.signalFilters?.update
+          context, runId: `sync-updates-${action1OrgId}`, filter: runtimeConfig.signalFilters?.update
         });
+        signalDatasets.updatesByEndpoint[action1OrgId] = groupSignalRowsByEndpoint(updates);
+        successfulSignalStages += 1;
+      } catch (error) {
+        failures.push(buildCollectionFailure(mapping, 'UPDATE', error));
+        await logCollectionFailure(orgLogger, mapping, 'UPDATE', error);
+      }
         await orgLogger.debug('Action1 missing updates collected.', {
           rows: Array.isArray(updates) ? updates.length : 0
         });
-      } else {
+    } else {
         await orgLogger.info('Skipping Action1 update collection because UPDATE is disabled.');
-      }
+    }
 
-      if (executionPlan.collectAutomationFailed) {
+    if (executionPlan.collectAutomationFailed) {
+      try {
         const existingWatermark = await watermarkStore.getAutomationFailedWatermark(mapping.mappingId);
         await orgLogger.debug('Fetching Action1 automation failures.', {
           existingWatermark: existingWatermark?.lastSeenAt || existingWatermark?.watermarkAt || existingWatermark?.watermarkValue || ''
@@ -428,52 +451,37 @@ async function collectMarketplaceDatasets(input) {
           watermarkEndTime: existingWatermark?.lastSeenAt || existingWatermark?.watermarkAt || existingWatermark?.watermarkValue || '',
           meta: automationMeta
         });
+        signalDatasets.automationFailedByEndpoint[action1OrgId] = groupSignalRowsByEndpoint(automationFailed);
+        successfulSignalStages += 1;
+        if (automationMeta.maxSeenEndTime) pendingWatermarks.push({ orgLinkId: mapping.mappingId, action1OrgId, lastSeenAt: automationMeta.maxSeenEndTime, lastInstanceId: automationMeta.lastInstanceId || '' });
         await orgLogger.debug('Action1 automation failures collected.', {
           rows: Array.isArray(automationFailed) ? automationFailed.length : 0,
           instancesSeen: automationMeta.instancesSeen || 0,
           instancesQualified: automationMeta.instancesQualified || 0,
           instancesSkippedOld: automationMeta.instancesSkippedOld || 0
         });
-      } else {
+      } catch (error) {
+        failures.push(buildCollectionFailure(mapping, 'AUTOMATION_FAILED', error));
+        await logCollectionFailure(orgLogger, mapping, 'AUTOMATION_FAILED', error);
+      }
+    } else {
         await orgLogger.info('Skipping Action1 automation-failed collection because AUTOMATION_FAILED is disabled.');
-      }
-
-      signalDatasets.vulnerabilitiesByEndpoint[action1OrgId] = groupSignalRowsByEndpoint(vulnerabilities);
-      signalDatasets.updatesByEndpoint[action1OrgId] = groupSignalRowsByEndpoint(updates);
-      signalDatasets.automationFailedByEndpoint[action1OrgId] = groupSignalRowsByEndpoint(automationFailed);
-
-      if (automationMeta.maxSeenEndTime) {
-        pendingWatermarks.push({
-          orgLinkId: mapping.mappingId,
-          action1OrgId,
-          lastSeenAt: automationMeta.maxSeenEndTime,
-          lastInstanceId: automationMeta.lastInstanceId || ''
-        });
-      }
-      await orgLogger.info(`Completed Action1 data collection for ${mapping.action1OrgName || action1OrgId}.`, {
-        durationMs: Date.now() - orgStartedAt,
-        endpoints: Array.isArray(endpoints) ? endpoints.length : 0,
-        vulnerabilityRows: Array.isArray(vulnerabilities) ? vulnerabilities.length : 0,
-        updateRows: Array.isArray(updates) ? updates.length : 0,
-        automationFailedRows: Array.isArray(automationFailed) ? automationFailed.length : 0
-      });
-    } catch (error) {
-      const reason = sanitizeFailureReason(error);
-      failures.push({
-        orgLinkId: mapping.mappingId,
-        action1OrgId,
-        reason
-      });
-      await orgLogger.warn(`Action1 collection failed for ${mapping.action1OrgName || action1OrgId}: ${reason}.`, {
-        reason
-      });
     }
+
+    await orgLogger.info(`Completed Action1 data collection for ${mapping.action1OrgName || action1OrgId}.`, {
+      durationMs: Date.now() - orgStartedAt,
+      endpoints: Array.isArray(endpoints) ? endpoints.length : 0,
+      vulnerabilityRows: Array.isArray(vulnerabilities) ? vulnerabilities.length : 0,
+      updateRows: Array.isArray(updates) ? updates.length : 0,
+      automationFailedRows: Array.isArray(automationFailed) ? automationFailed.length : 0
+    });
   }
 
   return {
     action1Organizations,
     action1EndpointsByOrg,
     failures,
+    successfulSignalStages,
     pendingWatermarks,
     signalDatasets
   };
@@ -623,6 +631,7 @@ function buildRunDetails(summary, options = {}) {
     provider.providerLabel ? `providerLabel: ${provider.providerLabel}` : ''
   ].filter(Boolean);
   return [
+    options.outcome ? `ACTION1_TICKETING_OUTCOME: ${options.outcome}` : '',
     ...attribution,
     ...notes,
     'ACTION1_TICKETING_SYNC_SUMMARY_BEGIN',
@@ -632,7 +641,61 @@ function buildRunDetails(summary, options = {}) {
     `skipped: ${Number(summary?.skipped || 0)}`,
     `failed: ${Number(summary?.failed || 0)}`,
     'ACTION1_TICKETING_SYNC_SUMMARY_END'
-  ].join('\n');
+  ].filter(Boolean).join('\n');
+}
+
+function classifySyncOutcome({ summary, collection, lifecycleResult }) {
+  const failures = Number(summary?.failed || 0);
+  if (!failures) return 'Completed';
+  const collectionFailures = Array.isArray(collection?.failures) ? collection.failures.length : 0;
+  const successfulLifecycleWork = Number(summary?.created || 0) + Number(summary?.updated || 0) + Number(summary?.skipped || 0) > 0;
+  if (collectionFailures && Number(collection?.successfulSignalStages || 0) > 0 && !(Number(lifecycleResult?.summary?.failed || 0) > 0 && !successfulLifecycleWork)) return 'Warning';
+  if (successfulLifecycleWork) return 'Warning';
+  if (Number(lifecycleResult?.summary?.failed || 0) > 0 && !collectionFailures) return 'Failed';
+  return 'Failed';
+}
+
+function buildCollectionFailure(mapping, stage, error) {
+  const status = Number(error?.statusCode || error?.diagnostic?.response?.status || 0);
+  const rawCode = String(error?.code || '').toUpperCase();
+  const category = status === 429 || rawCode === 'RATE_LIMITED' ? 'rate_limit'
+    : status >= 500 ? 'http_5xx' : status >= 400 ? 'http_error'
+      : /timeout|network|fetch/i.test(rawCode) ? 'network' : 'collection_error';
+  return {
+    orgLinkId: String(mapping.mappingId || ''),
+    action1OrgId: String(mapping.action1OrgId || ''),
+    organization: String(mapping.action1OrgName || mapping.action1OrgId || 'Action1 organization').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 120),
+    stage,
+    ...(status >= 400 && status <= 599 ? { status } : {}),
+    category,
+    reason: 'collection_failed'
+  };
+}
+
+async function logCollectionFailure(logger, mapping, stage, error) {
+  const failure = buildCollectionFailure(mapping, stage, error);
+  await logger.warn(`Action1 collection failed for ${failure.organization} at ${stage}.`, {
+    stage, category: failure.category, ...(failure.status ? { status: failure.status } : {}), reason: failure.reason
+  });
+}
+
+async function appendAction1CollectionFailureDetails(run, failures, mappings) {
+  if (!run?.appendLog || !Array.isArray(failures) || !failures.length) return;
+  const names = new Map((Array.isArray(mappings) ? mappings : []).map((row) => [String(row.action1OrgId || ''), String(row.action1OrgName || row.action1OrgId || 'Action1 organization').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 120)]));
+  const distinct = new Map();
+  for (const row of failures) {
+    const item = {
+      organization: names.get(String(row.action1OrgId || '')) || String(row.organization || 'Action1 organization').slice(0, 120),
+      stage: ['ENDPOINTS', 'VULNERABILITY', 'UPDATE', 'AUTOMATION_FAILED'].includes(row.stage) ? row.stage : 'COLLECTION',
+      ...(Number.isInteger(Number(row.status)) && Number(row.status) >= 400 && Number(row.status) <= 599 ? { status: Number(row.status) } : {}),
+      category: ['rate_limit', 'http_5xx', 'http_error', 'network', 'collection_error'].includes(row.category) ? row.category : 'collection_error',
+      reason: 'collection_failed'
+    };
+    distinct.set(`${item.organization}|${item.stage}|${item.status || ''}|${item.category}`, item);
+  }
+  const rows = Array.from(distinct.values());
+  const payload = { items: rows.slice(0, 3), remaining: Math.max(0, rows.length - 3) };
+  await run.appendLog(['ACTION1_TICKETING_COLLECTION_FAILURES_BEGIN', JSON.stringify(payload), 'ACTION1_TICKETING_COLLECTION_FAILURES_END'].join('\n'));
 }
 
 function filterIneligibleOrganizations(candidates, pendingWatermarks, ineligibleOrgIds) {
