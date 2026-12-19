@@ -638,6 +638,40 @@ async function testLegacyHaloActionPayloadCannotSelectDestinationTransport() {
     assert.strictEqual(fetchCalls, 0, 'legacy Halo settings do not reach destination transport');
   });
 }
+
+async function testConnectWiseMappingDiscoverySuppressesConsoleInfoOnly() {
+  const { context } = createInMemoryTicketingDb();
+  context.settings = createSettingsContext({ TicketingActiveProvider: PRODUCTION_PROVIDER_ID });
+  const recorded = [];
+  context.logger = {
+    info(message, details) { recorded.push({ level: 'info', message, details }); },
+    warn(message, details) { recorded.push({ level: 'warn', message, details }); },
+    error(message, details) { recorded.push({ level: 'error', message, details }); }
+  };
+  const adapter = syntheticAdapter(async ({ logger }) => {
+    await logger.info('ConnectWise API request', { providerId: PRODUCTION_PROVIDER_ID, purpose: 'ui-discovery', outcome: 'succeeded' });
+    await logger.info('ConnectWise API request', { providerId: PRODUCTION_PROVIDER_ID, purpose: 'sync', outcome: 'succeeded' });
+    await logger.info('Provider operation started', { providerId: PRODUCTION_PROVIDER_ID, operation: 'discover' });
+    await logger.info('Provider operation completed', { providerId: PRODUCTION_PROVIDER_ID, operation: 'discover', status: 'succeeded' });
+    await logger.info('Provider operation completed', { providerId: PRODUCTION_PROVIDER_ID, operation: 'discover', status: 'failed' });
+    await logger.info('Provider operation completed', { providerId: PRODUCTION_PROVIDER_ID, operation: 'createTicket', status: 'succeeded' });
+    await logger.warn('ConnectWise API request', { providerId: PRODUCTION_PROVIDER_ID, purpose: 'ui-discovery', outcome: 'failed' });
+    return { options: [{ id: '42', label: 'Company' }], hasMore: false, nextPageToken: null, complete: true, searchSupported: true, paginationSupported: true };
+  });
+  const registry = { [PRODUCTION_PROVIDER_ID]: { providerId: PRODUCTION_PROVIDER_ID, label: 'ConnectWise PSA', contractMajor: 1, adapter } };
+  const definitions = { [PRODUCTION_PROVIDER_ID]: { providerId: PRODUCTION_PROVIDER_ID, label: 'ConnectWise PSA', available: true, fields: [], accountSelectors: [] } };
+  const handlers = createMappingActionHandlers({ registry, definitions, dispatcher: createProviderDispatcher(registry) });
+
+  const result = await handlers.discoverHaloMappingOptions(context, { providerId: PRODUCTION_PROVIDER_ID });
+  assert.strictEqual(result.ok, true);
+  assert.deepStrictEqual(recorded.map(({ level, message, details }) => [level, message, details]), [
+    ['info', 'ConnectWise API request', { providerId: PRODUCTION_PROVIDER_ID, purpose: 'sync', outcome: 'succeeded' }],
+    ['info', 'Provider operation completed', { providerId: PRODUCTION_PROVIDER_ID, operation: 'discover', status: 'failed' }],
+    ['info', 'Provider operation completed', { providerId: PRODUCTION_PROVIDER_ID, operation: 'createTicket', status: 'succeeded' }],
+    ['warn', 'ConnectWise API request', { providerId: PRODUCTION_PROVIDER_ID, purpose: 'ui-discovery', outcome: 'failed' }]
+  ]);
+}
+
 async function testProviderScopedMappingActionsUseReadOnlyAdapterDiscovery() {
   const { context, tables } = createInMemoryTicketingDb();
   context.settings = createSettingsContext({ TicketingActiveProvider: 'provider-a' });
@@ -748,6 +782,7 @@ async function run() {
   await testConnectWiseManualSaveRevalidatesCompanyEligibility();
   await testConnectWiseAutoMatchFiltersEligibilityAndRevalidatesApply();
   await testLegacyHaloActionPayloadCannotSelectDestinationTransport();
+  await testConnectWiseMappingDiscoverySuppressesConsoleInfoOnly();
   await testProviderScopedMappingActionsUseReadOnlyAdapterDiscovery();
 }
 

@@ -107,6 +107,26 @@ function safeProviderFailure(error) {
   return sanitized && sanitized.length <= 240 ? sanitized : 'The requested ticketing system is not available in this version.';
 }
 
+function createConnectWiseDiscoveryLogger(logger, providerId) {
+  if (providerId !== 'connectwise-psa' || !logger) return logger;
+  return {
+    ...logger,
+    info(message, details) {
+      const context = details && typeof details === 'object' ? details : {};
+      const routineApiSuccess = message === 'ConnectWise API request'
+        && context.purpose === 'ui-discovery'
+        && context.outcome === 'succeeded';
+      const discoveryStart = message === 'Provider operation started'
+        && context.operation === 'discover';
+      const discoverySuccess = message === 'Provider operation completed'
+        && context.operation === 'discover'
+        && context.status === 'succeeded';
+      if (routineApiSuccess || discoveryStart || discoverySuccess) return;
+      return logger.info?.(message, details);
+    }
+  };
+}
+
 async function resolveMappingProvider(context, request, registry, definitions, initialProviderId = INITIAL_PROVIDER_ID) {
   if (!context?.settings || typeof context.settings.get !== 'function') {
     return { ok: false, message: 'Unable to read the active ticketing system. Refresh Mapping and try again.' };
@@ -167,7 +187,7 @@ function createMappingActionHandlers(dependencies = {}) {
         input: { kind: 'company-eligibility', companyIds: [id], settings },
         connection,
         transport: context?.http,
-        logger: context?.logger
+        logger: createConnectWiseDiscoveryLogger(context?.logger, selected.providerId)
       });
       const metadata = result.options?.[0]?.metadata;
       return metadata && typeof metadata.eligible === 'boolean' && typeof metadata.eligibilityKnown === 'boolean'
@@ -267,7 +287,7 @@ function createMappingActionHandlers(dependencies = {}) {
         input,
         connection,
         transport: context?.http,
-        logger: context?.logger
+        logger: createConnectWiseDiscoveryLogger(context?.logger, selected.providerId)
       });
       return {
         ok: true,
@@ -327,7 +347,7 @@ function createMappingActionHandlers(dependencies = {}) {
           input: validateMappingDiscoveryInput({ kind: 'mapping-destinations', settings, query: '', pageSize: matchLimits.pageSize, continuationToken }),
           connection,
           transport: context?.http,
-          logger: context?.logger
+          logger: createConnectWiseDiscoveryLogger(context?.logger, providerId)
         });
       } catch {
         return { complete: false, reason: 'provider_discovery_failed', pageCount: pages };
