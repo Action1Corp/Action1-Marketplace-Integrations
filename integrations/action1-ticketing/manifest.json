@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "marketplaceApiVersion": "1.0",
   "minimumMarketplaceVersion": "1.0.0",
-  "description": "Prepare Action1 security and operational signals for ticketing integrations.",
+  "description": "Automatically create and update service tickets based on Action1 security and operational signals.",
   "category": "ITSM",
   "icon_color": "#F26A21",
   "entry": "index.js",
