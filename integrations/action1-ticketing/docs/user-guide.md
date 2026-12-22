@@ -1,353 +1,322 @@
-> **Donor reference only:** This document was retained from HaloPSA for implementation provenance. It does not describe a supported Action1 Ticketing provider or production setup. Halo destination writes are disabled in this package.
-# Action1 Ticketing Integration for Action1 Marketplace
+# Action1 Ticketing Connector — User Guide
 
-The Action1 Ticketing integration connects Action1 with Action1 Ticketing so that selected Action1 endpoint conditions can create and maintain Action1 Ticketing tickets.
+The **Action1 Ticketing Connector** creates and maintains service tickets in a connected ticketing system based on endpoint conditions detected by Action1. It helps managed service providers (MSPs) bring endpoint security and operational issues into their existing service workflows.
 
-The integration can monitor vulnerabilities, missing updates, failed automations, offline endpoints, and reboot-required endpoints. Action1 organizations are mapped to Action1 Ticketing clients, allowing tickets to be routed to the appropriate customer.
+The connector supports five Action1 signals: vulnerabilities, missing updates, failed automations, offline endpoints, and reboot-required endpoints. Each Action1 organization is mapped to a customer in the selected ticketing system so tickets are created under the correct customer.
+
+Tickets include actionable context, such as affected endpoints, vulnerability or update details, remediation information, and links back to the Action1 Console. As conditions change, the connector can update existing open tickets instead of creating unnecessary duplicates.
+
+> **Current setup:** This guide covers the connector with **ConnectWise PSA**. The Connection and ticket-routing fields shown below are specific to ConnectWise PSA.
 
 ## Before You Start
 
-The integration uses the Action1 API credentials configured for Action1 Marketplace. Action1 credentials and the Action1 regional API URL do **not** need to be entered again in the Action1 Ticketing integration.
+The following are required:
 
-The Marketplace credentials must have access to the Action1 organizations that will be synchronized and sufficient read permissions for the data used by the integration.
+- An Action1 Marketplace installation with the **Action1 Ticketing Connector** available.
+- Action1 API credentials already configured in Marketplace, with access to the organizations and data to be synchronized.
+- A ConnectWise PSA account with permission to create an API Member, configure security roles, and generate API keys.
+- A ConnectWise PSA Service Board to receive the tickets, with a valid initial status and ticket type.
 
-Recommended Action1 permissions are:
+### Action1 permissions
 
-| Permission | Purpose |
+The connector uses the **Action1 credentials already configured in Marketplace**. It does not need a second set of Action1 credentials or another Action1 regional API URL.
+
+The Action1 account must have read access to the selected organizations and the data required for the enabled signals. Recommended permissions include:
+
+| Action1 permission | Used for |
 | --- | --- |
-| View Endpoints | Read managed endpoints and endpoint details used by the integration. |
-| View Automations and History | Read automation instances, history, and endpoint results. |
-| View Vulnerabilities | Read vulnerabilities and affected endpoints. |
-| View Dashboards | Provides access to dashboard-related data and may include additional read permissions required for endpoint, update, vulnerability, installed software, and SLA information. |
+| View Endpoints | Endpoint inventory, state, and endpoint details. |
+| View Automations and History | Failed automation runs and their results. |
+| View Vulnerabilities | Vulnerabilities and their affected endpoints. |
+| View Dashboards | Dashboard-related data and additional endpoint, update, vulnerability, and SLA information where applicable. |
 
-The integration makes read-only requests to Action1. It does not modify Action1 endpoints, vulnerabilities, updates, or automations.
+The connector **reads** Action1 data. It does not deploy updates, reboot devices, or change Action1 endpoint configuration.
 
-## Configure Action1 Ticketing API Access
+## 1. ConnectWise PSA Setup
 
-### 1. Create a Action1 Ticketing application
+### Prepare API access
 
-In Action1 Ticketing, open:
+Create a dedicated API Member rather than using a person's interactive login. Assign a role with the permissions needed for discovery, ticket creation, and ticket updates.
 
-`Configuration > Integrations > Action1 Ticketing API`
+#### Create an integration security role
 
-Take note of the **Resource Server** and **Authorisation Server** values.
+1. In ConnectWise PSA, open **System → Security Roles** (the menu may appear as **System → Security → Roles**, depending on the interface).
+2. Select **+** to create a role.
+3. Enter a recognizable role name, such as **Action1 Integration**, and save it.
+4. Configure its permissions.
 
-Under **Applications**, select **View Applications**, then create a new application.
+The following permissions are a **starting configuration** for the connector, not a certified minimum. Review them against your ConnectWise PSA version, company restrictions, selected service board, and security policy.
 
-A suggested application name is:
+| Module | Submodule | Add | Edit | Delete | Inquire |
+| --- | --- | --- | --- | --- | --- |
+| Companies | Company Maintenance | — | — | — | All |
+| System | Table Setup | — | — | — | All |
+| Companies | Manage Attachments | All | — | — | All |
+| Service Desk | Service Tickets | All | All | — | All |
 
-`Action1 Action1 Ticketing Connector`
+**What these permissions support:** Company Maintenance lets the connector discover ConnectWise companies; Table Setup helps it read configuration lists; Service Tickets allows the connector to read, create, and update service tickets. 
 
-Configure the application as follows:
+#### Create an API Member
 
-- **Active:** Enabled
-- **Authorization Method:** Client ID and Secret (Services)
-- **Login Type:** Agent
+1. Go to **System → Members**.
+2. Open the **API Members** tab.
+3. Select **+** to create a new API Member.
+4. Enter a member name and identifier, such as **Action1 Integration**.
+5. Assign the security role created above.
+6. Save the API Member.
 
-Copy the generated **Client ID** and **Client Secret**. Keep the Client Secret securely because it may not be displayed again.
+#### Generate API keys
 
-### 2. Select the Action1 Ticketing agent
+1. In **System → Members → API Members**, open the new API Member.
+2. Open the **API Keys** tab.
+3. Select **+** to add a key.
+4. Enter a description, such as **Action1 Ticketing Connector**.
+5. Save the key and securely record the **Public API Key** and **Private API Key**.
 
-For initial setup and validation, using a Action1 Ticketing administrator account as the **Agent to log in as** is recommended. This helps verify connection, discovery, ticket creation, ticket updates, and lifecycle behavior without permission-related restrictions.
+The private key may not be shown again. If it is lost, create a replacement key according to your ConnectWise PSA procedures.
 
-For production, a dedicated integration agent can be used instead.
+**You do not need to generate a ConnectWise Client ID.** Action1 provides the integration's ConnectWise Client ID. Customers do not need to enter a Client ID in the connector.
 
-If a dedicated agent is used, its Agent Role should include at least:
+### Connect the ticketing system
 
-| Feature Access | Value |
+In Action1 Marketplace, open **Action1 Ticketing Connector → Connection**.
+
+#### Select ConnectWise PSA
+
+Under **Ticketing system**, select **ConnectWise PSA**.
+
+#### Enter ConnectWise PSA API settings
+
+| Field | What to enter |
 | --- | --- |
-| Tickets Access Level | Read and Modify |
-| Customers Access Level | Read Only |
+| **API Region / Server** | Select **North America**, **Europe**, **Australia**, or **Custom server**. |
+| **Custom HTTPS Server** | Required only for **Custom server**. Enter the actual ConnectWise **API server hostname**, not a browser page URL or an API path. |
+| **PSA Company ID** | The ConnectWise PSA **Company ID used to sign in**, not the name or ID of an MSP customer company. |
+| **Public API Key** | Public key generated for the dedicated API Member. |
+| **Private API Key** | Matching private key. Marketplace stores this as a secret and masks it after save. |
 
-The following ticket permissions are recommended:
+**How to select a region:** Look at the hostname of the ConnectWise PSA site used to sign in. For common cloud environments, `na.myconnectwise.net` indicates **North America**, `eu.myconnectwise.net` indicates **Europe**, and `au.myconnectwise.net` / `aus.myconnectwise.net` indicates **Australia**. Choose the corresponding region rather than entering the login URL in Custom server.
 
-- Can add new Tickets
-- Can edit closed Tickets
-- Can view Unassigned Tickets
-- Can view Tickets that are assigned to other Agents
-- Can change a Ticket's Ticket Type
-- Can Re-assign Tickets
-- Can Edit Advanced Ticket Details
-- Can Edit All Actions
-- Can Assign To Agents In Teams The Agent Is Not A Member Of
-- Can Edit Tickets Which Are Not Assigned To Them
-- Can Override Maximum Priority Escalation At Ticket Type Level
-- Can Override Ticket Review Processing
-- Can Export Tickets
+**Custom server:** Use this option when your ConnectWise PSA environment uses an API server that is not covered by the listed regions. Enter the HTTPS API server address, then select **Test Connection**. For standard ConnectWise cloud environments, select the region instead.
 
-If setup works with an administrator account but fails with a dedicated integration agent, review the Agent Role permissions.
+#### Test and save
 
-### 3. Configure application permissions
+1. Enter the connection details.
+2. Select **Test Connection**. The test makes authenticated, read-only ConnectWise requests to verify connectivity and access to required discovery resources. It does not create a ticket.
+3. Select **Save Settings** to save the connection.
 
-On the Action1 Ticketing application's **Permissions** tab, either select **All** or enable the required permissions including:
+Testing and saving are separate operations. A successful test does not save unsaved changes.
 
-- `read:tickets`
-- `edit:tickets`
-- `read:customers`
-- `admin`
+## 2. Map Action1 Organizations to ConnectWise Companies
 
-Save the Action1 Ticketing application.
+Open **Action1 Ticketing Connector → Mapping**.
 
-The integration reads Action1 Ticketing teams, ticket types, statuses, categories, clients, ticket type details, and existing tickets. It also creates and updates tickets and changes ticket status as part of ticket lifecycle processing.
+Mapping ensures that tickets for each MSP customer appear under the correct **ConnectWise company**.
 
-## Configure the Integration
+1. Review the **Mapped** and **Unmapped** organizations and the saved assignments.
+2. To create a mapping manually, select **Add Mapping** or choose a company for an unmapped organization, depending on the available row.
+3. Select the Action1 organization and its corresponding **ConnectWise company**.
+4. Select **Save Changes**.
 
-Open **Action1 Ticketing > Settings** in Action1 Marketplace.
+The connector uses stable organization and company **IDs**, rather than names, to identify saved mappings. A company rename alone does not change its identity.
 
-### Action1 Ticketing API Configuration
+### Use Auto Match
 
-Enter:
+For faster initial setup, select **Auto Match**:
 
-- **Action1 Ticketing Resource Server**
-- **Action1 Ticketing Authorisation Server**
-- **Client ID**
-- **Client Secret**
+1. Review proposed matches based on organization and company names.
+2. Check **Exact Matches**, **Unmatched**, and **Ambiguous** results.
+3. Confirm the proposed assignments before applying them.
+4. Save the mappings.
 
-Use complete URLs, including `https://`.
+Auto Match does not silently resolve ambiguous company names. Verify the customer assignments carefully, especially when similarly named ConnectWise companies exist.
 
-Select **Save Settings**, then **Test Connection**. The connection test authenticates to Action1 Ticketing and performs a read-only request; it does not create a ticket.
+**Company eligibility:** Companies that are deleted, or whose ConnectWise company status prevents saving service tickets, cannot be selected for new assignments. Previously saved mappings may remain visible even if a company later becomes unavailable; ticket creation is blocked until the issue is resolved.
 
-There is no separate Action1 API configuration in this integration. Action1 Marketplace supplies the Action1 credentials and the correct regional API endpoint automatically.
+> **Important:** Only mapped Action1 organizations are included in ticket delivery. Configure and verify mappings before the first production sync. Changing a mapping after tickets have been created can change the correlation context for future runs; it does not move existing ConnectWise tickets to another company.
 
-### Ticket Routing & Lifecycle
+## 3. Configure Ticket Routing and Lifecycle
 
-Configure how Action1-created tickets should appear in Action1 Ticketing:
+Open **Action1 Ticketing Connector → Settings**. Under **Ticket configuration**, choose how Action1-generated tickets should be created in ConnectWise.
 
-- **Team** — team that should own newly created tickets. If not selected, the Action1 Ticketing default is used.
-- **Ticket Type** — ticket type used for integration-created tickets.
-- **New PSA Ticket Status** — initial status for new tickets. If not selected, the Action1 Ticketing default is used.
-- **Category** — ticket category. If not selected, the Action1 Ticketing default is used.
-- **Complete / Closed Statuses** — Action1 Ticketing statuses that the integration should treat as completed or closed.
-- **Existing Open Ticket Behavior** — update matching open tickets when their content changes, or leave existing open tickets unchanged.
+| Setting | Description |
+| --- | --- |
+| **Service Board** (required) | ConnectWise service board that receives new Action1 tickets. |
+| **Initial Ticket Status** (required) | Status assigned to new tickets on the selected board. Select an active, non-closed status. |
+| **Ticket Type** (required) | Type assigned to newly created tickets on that board. |
+| **Ticket Subtype** (optional) | More specific classification when supported by the board and selected type. |
+| **Ticket Item** (optional) | Additional classification, dependent on the board/type/subtype configuration. |
+| **Priority** (optional) | ConnectWise priority assigned to new tickets. |
+| **Source** (optional) | ConnectWise source assigned to new tickets. |
+| **Additional closed statuses** (optional) | Extra board statuses that the connector should treat as completed for ticket lifecycle decisions. |
 
-Some Action1 Ticketing ticket types can require additional mandatory fields. If Action1 Ticketing rejects ticket creation, verify the selected Ticket Type and its required fields, as well as Team, Status, and Category.
+Changing the **Service Board** may require reselecting dependent status, type, subtype, item, and additional closed statuses. The available options come from the selected ConnectWise configuration; the connector does not create new boards or statuses.
 
-## Configure Action1 Signals
+### Additional closed statuses
 
-The integration supports five Action1 signals.
+ConnectWise reports whether a ticket is closed. The connector also allows administrators to select additional statuses that represent completed work in their particular workflow—for example, **Resolved** or **Monitoring Only**.
 
-### Vulnerabilities
+If a signal is **still present in Action1**, but its linked ticket is closed or is in a configured additional closed status, the connector **creates a new ticket** for that signal rather than reopening the old one. These selections are treated as terminal **by the connector**, even if ConnectWise otherwise considers that status open. Choose only statuses that really mean the previous ticket should no longer be updated.
 
-Creates tickets for vulnerabilities that match the selected filters.
+### Existing open ticket behavior
 
-Available severity filters:
+- **Update existing open tickets** — When Action1-managed ticket content changes, update the existing correlated open ticket. Unchanged content is skipped.
+- **Skip updating existing open tickets** — Leave an existing open ticket unchanged even if the underlying Action1 issue information changes.
 
-- Critical
-- High
-- Medium
-- Low
+### Ticket content update mode
 
-Default: **Critical, High**
+When an open ticket needs updating, choose one of these modes:
 
-Available remediation-status filters:
+- **Replace Original Description** — Update the Action1-generated original description to show the latest issue information. Other technician notes are not replaced.
+- **Append New Note** — Preserve the initial description and add the latest Action1-generated information as a ConnectWise **Internal Note**. The note is visible in the technician interface; **customer portal visibility has not been verified for all deployments**.
 
-- Overdue
-- Due Soon
+These modes apply **only when an update is needed**. The connector does not append the same note merely because another scheduled sync runs.
 
-Default: **Overdue, Due Soon**
+**Example:** A missing update initially affects 10 endpoints. After four endpoints are remediated, the next sync may update the same open grouped ticket to show six affected endpoints. If nothing changes on a later run, the ticket is skipped.
 
-### Missing Updates
+### When an issue disappears
 
-Creates tickets for missing updates that match the selected filters.
+The connector does **not** automatically close or resolve a ConnectWise ticket when an Action1 signal disappears. It also does not reopen completed tickets. The MSP continues to manage ticket completion through its ConnectWise workflow.
 
-Available severity filters:
+## 4. Choose Which Action1 Signals Create Tickets
 
-- Critical
-- Important
-- Moderate
-- Low
-- Unspecified
+In **Settings**, configure the **Signal Rules**. Each signal can be enabled or disabled independently.
 
-Default: **Critical, Important**
+| Signal | When a ticket can be created | Available control |
+| --- | --- | --- |
+| **Vulnerabilities** | An Action1 vulnerability matches the enabled rules. | Severity and remediation-status filters. |
+| **Missing Updates** | A missing update matches the enabled rules. | Severity and remediation-status filters. |
+| **Failed Automations** | A qualifying Action1 automation fails. | Enable or disable the signal. |
+| **Offline Endpoints** | An endpoint has not checked in within the configured period. | Offline threshold in days. |
+| **Reboot Required** | Action1 identifies an endpoint as requiring a reboot. | Signal enablement and optional last-boot threshold. |
 
-Available remediation-status filters:
+### Vulnerability filters
 
-- Overdue
-- Due Soon
+Supported severity choices include **Critical, High, Medium,** and **Low**. Remediation filters include **Overdue** and **Due Soon**. Use these to focus ticket creation on vulnerabilities that require follow-up.
 
-Default: **Overdue, Due Soon**
+### Missing update filters
 
-### Failed Automations
+Supported severity choices include **Critical, Important, Moderate, Low,** and **Unspecified**. Remediation filters include **Overdue** and **Due Soon**.
 
-Creates tickets for qualifying failed Action1 automation runs.
+### Offline and reboot thresholds
 
-This signal is enabled by default.
+For offline endpoints, set the minimum number of days without an Action1 check-in. For reboot-required endpoints, an optional last-boot-age rule can be applied.
 
-### Offline Endpoints
+Signal filtering controls **which findings qualify**. It does not change the severity, remediation status, or state of a finding inside Action1.
 
-Creates a ticket when an endpoint has remained offline for at least the configured number of days.
+## 5. Choose the Ticket Creation Model and Limits
 
-Default: **Enabled, 7 days**
-
-### Reboot Required
-
-Creates tickets for endpoints that require a reboot.
-
-Default: **Enabled**
-
-An optional last-boot threshold can also be enabled. Its default threshold is **30 days**.
-
-## Choose the Ticket Creation Mode
-
-The integration supports two ticket creation modes.
+The connector supports two ticket creation models for **vulnerabilities, missing updates, and failed automations**. The choice is made in **Settings**.
 
 ### Create tickets per issue
 
-This is the default mode.
-
-Vulnerabilities, missing updates, and failed automations are grouped by issue, with affected endpoints included in the ticket. This reduces ticket volume when the same issue affects multiple endpoints.
-
-Offline and reboot-required signals remain endpoint-based.
+Create a ticket for a specific issue and include the endpoints affected by that issue. For example, a single CVE affecting 107 endpoints can produce one grouped ticket reporting **107 affected endpoints**, rather than 107 separate tickets.
 
 ### Create tickets per endpoint
 
-Creates separate tickets for affected endpoints instead of grouping supported signals by issue.
+Create a ticket for each affected endpoint **and signal type**, listing qualifying issues for that device. For example, one endpoint-level Missing Updates ticket can list several missing updates on that endpoint.
 
-The integration can display up to **25 endpoints** in each grouped ticket by default. This value can be configured from 1 to 100.
+**Offline** and **Reboot Required** tickets are always endpoint-based, regardless of the selected model.
 
-The default maximum number of open integration-managed tickets per mapped Action1 organization is **30**. When the limit is reached, additional new ticket candidates can be skipped until capacity becomes available.
+### Max endpoints shown in each grouped ticket
 
-## Map Action1 Organizations to Action1 Ticketing Clients
+This limit controls **how many endpoint entries appear in the description** of a grouped ticket; it does not change the total affected-endpoint count or remove endpoints from Action1.
 
-Open **Client Mapping**.
+For example, if a vulnerability affects **107 endpoints** and the limit is **25**, the ticket reports **107 affected endpoints** but lists **25** of them. Configure the limit to balance useful detail with readable ticket descriptions.
 
-The integration discovers Action1 organizations and Action1 Ticketing clients. For each customer that should be synchronized:
+### Max Open Tickets Per Organization
 
-1. Select the Action1 organization.
-2. Select the corresponding Action1 Ticketing client.
-3. Add the mapping.
-4. Select **Save Mappings**.
+This setting limits the number of **open, integration-managed tickets** for each mapped Action1 organization. It helps avoid overwhelming a customer's ConnectWise queue during a large initial sync or a period with many findings.
 
-Only mapped Action1 organizations are processed during synchronization.
+For example, with a limit of **6**, new ticket creation is constrained once that organization reaches the configured cap. Existing linked open tickets can still be updated when the selected lifecycle behavior permits. As tickets are completed, later syncs can create tickets for **issues that are still present**, subject to the current rules and cap.
 
-The integration prevents duplicate organization and client mappings.
+The connector does **not** maintain a separate waiting-ticket queue. Each sync evaluates current Action1 findings again.
 
-> **Important:** Configure and verify mappings before the first production sync. Ticket correlation uses the organization-to-client mapping. Changing an existing mapping after tickets have already been created can affect how those existing tickets are correlated with future sync results.
+## 6. Run the First Synchronization
 
-## Run the First Sync
+Open **Action1 Ticketing Connector → Sync**, then select **Run now**.
 
-Open **Sync** and select **Run now**.
+A sync:
 
-During a sync, the integration:
+1. Reads the active ticketing provider, saved settings, and organization-to-company mappings.
+2. Collects current Action1 data for the mapped organizations.
+3. Applies the enabled signal rules and selected grouping model.
+4. Creates tickets for new qualifying issues, updates eligible existing open tickets when their managed content changes, and skips unchanged or otherwise ineligible candidates.
+5. Saves successful ticket correlation information and reports created, updated, skipped, and failed results.
 
-1. Loads the current settings and client mappings.
-2. Collects Action1 data for mapped organizations.
-3. Applies the configured signal filters.
-4. Determines which Action1 Ticketing tickets should be created, updated, skipped, or closed.
-5. Updates ticket correlation state.
-6. Reports the run result to Marketplace History.
+**Recommended:** Start with a small, verified set of mappings and restrictive signal filters. Inspect the resulting tickets in ConnectWise before enabling recurring synchronization.
 
-After the first run, verify the Created, Updated, Skipped, and Failed totals and review the resulting tickets in Action1 Ticketing.
+> **Large environments:** Collecting vulnerabilities can require many Action1 API calls, including requests for affected endpoints per CVE. A full sync may take substantial time for large organizations. The connector respects Action1 rate-limit responses rather than bypassing API limits.
 
-Action1 links included in Action1 Ticketing tickets use the same Action1 region as the Marketplace connection, so links return to the appropriate regional Action1 Console.
+## 7. Enable Automatic Synchronization
 
-## Scheduler
+The **Sync** page provides manual execution and scheduler controls. After validating a manual run, choose the available schedule that matches the organization's operational needs and enable it.
 
-Automatic synchronization is disabled by default.
+Scheduled and manual runs execute the same ticketing logic. There is no separate incremental or delta-sync mode: each run evaluates the current qualifying Action1 data.
 
-After a successful manual sync, the scheduler can be enabled from **Sync**.
+## 8. Review Sync Results and History
 
-Available intervals are:
+Use **Sync** for the current run and latest completed run summary. The **History** page lists tracked runs, their outcomes, and counts of **Created, Updated, Skipped,** and **Failed** tickets.
 
-- Every 3 hours
-- Every 6 hours
-- Every 12 hours
-- Every 24 hours
+Depending on the outcome, an Action1 Ticketing run may be shown as **Completed**, **Warning**, or **Failed** in the connector's presentation. Review the available failure details for actionable diagnostics when individual organizations, collection stages, or ticket operations fail.
 
-For a new deployment, running and validating at least one manual sync before enabling the scheduler is recommended.
+When reviewing a ConnectWise ticket, look for the generated issue details and direct links back to the regional Action1 Console. Those links help technicians move from the service ticket to the relevant endpoint, update, or vulnerability information.
 
-## History
-
-The **History** page shows the latest tracked synchronization runs, including:
-
-- Start time
-- Result
-- Created tickets
-- Updated tickets
-- Skipped tickets
-- Failed tickets
-
-Run states can include **Running**, **Completed**, **Interrupted**, and **Failed**.
-
-Use History together with the Sync summary and Action1 Ticketing tickets to validate integration behavior.
-
-## Diagnostic Logging
-
-Detailed diagnostic logging is disabled by default and should normally be enabled only while troubleshooting.
-
-It can be enabled using **Enable detailed diagnostic runtime logs** in Settings.
-
-When enabled, the integration writes:
-
-`action1-ticketing-runtime.log`
-
-The log directory is selected in this order:
-
-1. An explicitly supplied log directory
-2. `HALO_PSA_LOG_DIR`
-3. `DATA_DIR/action1-ticketing-logs`
-4. The integration-local `.runtime-logs` directory
-
-In a normal Marketplace container deployment, diagnostic logs use `DATA_DIR/action1-ticketing-logs` when `DATA_DIR` is provided by the environment. `HALO_PSA_LOG_DIR` can be used to override that location.
-
-For local development without either variable, logs fall back to:
-
-`.runtime-logs/action1-ticketing-runtime.log`
-
-Diagnostic logging can also be enabled through the `HALO_PSA_DIAGNOSTIC_LOGS` environment variable.
-
-If diagnostic logging is disabled, no diagnostic log file is expected.
-
-## Troubleshooting
+## 9. Troubleshooting
 
 ### Test Connection fails
 
-Verify:
+- Confirm the selected region matches the ConnectWise cloud environment, or check the **Custom HTTPS Server** API hostname.
+- Verify the **PSA Company ID**, Public API Key, and Private API Key belong together.
+- Ensure the API Member is active and has permission to inquire on companies, boards, and required configuration tables.
+- Review network access, TLS, and any ConnectWise-specific access restrictions.
+- Run **Test Connection** again after correcting the settings.
 
-- Resource Server and Authorisation Server URLs
-- Client ID and Client Secret
-- Action1 Ticketing application permissions
-- Agent permissions
-- Network connectivity
+### ConnectWise companies do not appear in Mapping
 
-### Action1 organizations are missing from Client Mapping
+- Confirm the API Member can read companies and company statuses.
+- Check whether a company is deleted or in a ConnectWise status that prevents service-ticket saving.
+- Refresh company discovery and check whether a search or current page is restricting the visible options.
+- Confirm the corresponding Action1 organization is accessible to the Marketplace's Action1 credentials.
 
-Verify that the Action1 credentials configured for Marketplace have access to the required organizations and the required Action1 read permissions.
+### A ticket was not created
 
-Action1 credentials are managed by Marketplace and are not configured separately in Action1 Ticketing Settings.
+Check all of the following:
 
-### Action1 Ticketing tickets are not created
+- The Action1 organization has a valid saved mapping to an eligible ConnectWise company.
+- The signal is enabled, qualifies under the current filters, and has not disappeared since the last run.
+- **Service Board**, **Initial Ticket Status**, and **Ticket Type** are configured and valid for the board.
+- The API Member can create tickets in the selected board/company; tenant routing requirements such as a default team may also apply.
+- **Max Open Tickets Per Organization** has not blocked another new ticket.
+- Review **History** failure details for ConnectWise validation or permission messages.
 
-Verify:
+### An existing ticket was not updated
 
-- At least one organization-to-client mapping exists
-- The required signal is enabled
-- Severity and remediation filters include the expected issue
-- Ticket Type is valid
-- Required Action1 Ticketing ticket fields are satisfied
-- Team, Status, and Category are valid
-- The maximum open ticket limit has not been reached
-- The Action1 Ticketing integration agent has sufficient permissions
+- Check **Existing open ticket behavior**. If **Skip updating existing open tickets** is selected, the connector leaves open tickets unchanged.
+- Confirm that Action1-managed content actually changed; unchanged tickets are skipped.
+- If the ticket has a native closed state or a status in **Additional closed statuses**, a still-qualifying signal can produce a **new** ticket instead of updating it.
+- Check History for provider errors, missing tickets, or note-update failures.
 
-Review **History** for the run result. If additional troubleshooting is required, temporarily enable detailed diagnostic runtime logging and run the sync again.
+### An endpoint was remediated but the ConnectWise ticket stayed open
 
-### Existing tickets are not updated
+This is expected: the connector does **not** automatically close or resolve tickets when signals disappear. A technician manages the final ticket state in ConnectWise.
 
-Verify **Existing Open Ticket Behavior** in Settings. The default behavior is to update matching open tickets when their generated content changes.
+### Advanced diagnostics
 
-Tickets that Action1 Ticketing reports in a configured Complete / Closed status are treated as closed for lifecycle purposes.
+If additional investigation is necessary, temporarily enable **detailed diagnostic runtime logs** in Settings and review History failure details. Avoid leaving verbose diagnostic logging enabled unnecessarily. Do not share API keys, passwords, or unredacted customer data in support logs.
 
-## Recommended First-Run Checklist
+## 10. First-Run Checklist
 
-1. Confirm that Marketplace Action1 credentials have access to the required organizations and read APIs.
-2. Create and configure the Action1 Ticketing API application.
-3. Configure the Action1 Ticketing application permissions and Agent.
-4. Enter the Resource Server, Authorisation Server, Client ID, and Client Secret in **Settings**.
-5. Save the settings and run **Test Connection**.
-6. Configure Ticket Type and Complete / Closed Statuses.
-7. Configure Team, new-ticket Status, and Category as required.
-8. Review the Action1 signal filters and ticket creation mode.
-9. Map Action1 organizations to Action1 Ticketing clients and save the mappings.
-10. Run the first synchronization manually with **Run now**.
-11. Review Sync totals, **History**, and the resulting Action1 Ticketing tickets.
-12. Enable the scheduler after the integration has been validated.
+1. Confirm Marketplace Action1 credentials can read the intended organizations and signals.
+2. Create a dedicated ConnectWise security role and API Member.
+3. Generate and securely store the ConnectWise Public and Private API Keys.
+4. Open **Connection**, select **ConnectWise PSA**, configure the region/server and credentials, and run **Test Connection**.
+5. Save Connection settings.
+6. Open **Mapping**, review or Auto Match organizations to ConnectWise companies, and save the assignments.
+7. Open **Settings**, select Service Board, initial status, ticket type, and any optional routing fields.
+8. Choose the additional closed statuses and existing-ticket content/update behavior appropriate for the MSP workflow.
+9. Review signal filters, the Per Issue / Per Endpoint model, endpoint-preview limit, and maximum open-ticket limit.
+10. Save Settings and run the first sync manually.
+11. Verify the created tickets in the correct ConnectWise companies, and review Sync and History results.
+12. Enable the scheduler after the initial workflow is validated.
+
