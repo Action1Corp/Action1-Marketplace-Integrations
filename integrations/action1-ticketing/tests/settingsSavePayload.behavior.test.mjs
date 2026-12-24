@@ -23,6 +23,8 @@ const schema = [
   { key: 'TicketingProvider_connectwise_psa_PublicApiKey', type: 'text' },
   { key: privateKey, type: 'secret' },
   { key: 'TicketingProvider_connectwise_psa_ServiceBoardId', type: 'text' },
+  { key: 'TicketingProvider_connectwise_psa_AdditionalRoutings', type: 'text' },
+  { key: 'TicketingProvider_connectwise_psa_BoardClosedStatusRules', type: 'text' },
   { key: 'TicketingProvider_connectwise_psa_TicketContentUpdateMode', type: 'select', defaultValue: 'replace-original-description' },
   { key: 'TicketingOfflineEnabled', type: 'checkbox' },
   { key: 'TicketingVulnerabilitySeverities', type: 'text', defaultValue: 'CRITICAL,HIGH', emptySelectionMarkerKey: 'TicketingVulnerabilitySeveritiesExplicit' },
@@ -39,6 +41,8 @@ const serialize = (setting, settings) => {
 const connectWiseSettingsKeys = [
   ...connectionKeys,
   'TicketingProvider_connectwise_psa_ServiceBoardId',
+  'TicketingProvider_connectwise_psa_AdditionalRoutings',
+  'TicketingProvider_connectwise_psa_BoardClosedStatusRules',
   'TicketingProvider_connectwise_psa_TicketContentUpdateMode'
 ];
 
@@ -50,6 +54,8 @@ const state = {
   [connectionKeys[3]]: 'public-key-1',
   [privateKey]: '***',
   TicketingProvider_connectwise_psa_ServiceBoardId: 'board-1',
+  TicketingProvider_connectwise_psa_AdditionalRoutings: '[{"boardId":"board-2"}]',
+  TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"board-1":["4"]}',
   TicketingProvider_connectwise_psa_TicketContentUpdateMode: 'append-new-note',
   TicketingOfflineEnabled: 'false',
   TicketingVulnerabilitySeverities: '',
@@ -99,6 +105,8 @@ const settingsPayload = buildSettingsSettingsPayload({
 assert.deepEqual(settingsPayload, {
   _integration: 'action1-ticketing',
   TicketingProvider_connectwise_psa_ServiceBoardId: 'board-1',
+  TicketingProvider_connectwise_psa_AdditionalRoutings: '[{"boardId":"board-2"}]',
+  TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"board-1":["4"]}',
   TicketingProvider_connectwise_psa_TicketContentUpdateMode: 'append-new-note',
   TicketingOfflineEnabled: 'false',
   TicketingVulnerabilitySeverities: '',

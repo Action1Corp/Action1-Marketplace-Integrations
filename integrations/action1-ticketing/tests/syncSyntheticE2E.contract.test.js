@@ -91,7 +91,7 @@ function makeHarness(settingOverrides = {}, createStatus = 201, options = {}) {
       if (path === '/service/tickets' && method === 'POST') {
         if (createStatus >= 400) return { status: createStatus, data: { code: 'validation', message: 'Synthetic create rejection' } };
         nextTicketId += tickets.size ? 1 : 0;
-        const created = { id: nextTicketId, recordType: 'ServiceTicket', summary: request.data.summary, company: request.data.company, status: request.data.status, closedFlag: false, notes: [{ id: 91, text: request.data.initialDescription, detailDescriptionFlag: true }] };
+        const created = { id: nextTicketId, recordType: 'ServiceTicket', summary: request.data.summary, company: request.data.company, board: request.data.board, status: request.data.status, closedFlag: false, notes: [{ id: 91, text: request.data.initialDescription, detailDescriptionFlag: true }] };
         tickets.set(String(created.id), created);
         return { status: options.ambiguousCreate ? 201 : 201, data: options.ambiguousCreate ? {} : { id: created.id } };
       }
@@ -823,7 +823,7 @@ async function run() {
   const repeat = makeHarness();
   repeat.memory.tables.set('action1_ticketing_org_client_mappings', first.memory.tables.get('action1_ticketing_org_client_mappings'));
   repeat.memory.tables.set('action1_ticketing_endpoint_correlations', first.memory.tables.get('action1_ticketing_endpoint_correlations'));
-  repeat.tickets.set(String(TICKET_ID), { id: TICKET_ID, recordType: 'ServiceTicket', summary: post.body.summary, company: { id: 12 }, status: { id: 2, name: 'New' }, closedFlag: false });
+  repeat.tickets.set(String(TICKET_ID), { id: TICKET_ID, recordType: 'ServiceTicket', summary: post.body.summary, company: { id: 12 }, board: { id: 1 }, status: { id: 2, name: 'New' }, closedFlag: false });
   const repeatResult = await repeat.execute();
   assert.strictEqual(repeatResult.summary.created, 0, 'repeat sync does not create another ticket');
   assert.strictEqual(repeatResult.summary.updated, 0, 'unchanged open ticket follows lifecycle content comparison and is not rewritten');

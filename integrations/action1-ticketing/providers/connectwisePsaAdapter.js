@@ -3,6 +3,7 @@
 const { createConnectWiseApi, validateConnectWiseConnection } = require('./connectwiseApi');
 const { CONNECTWISE_CLIENT_ID } = require('./connectwiseClientId');
 const { renderConnectWiseMarkdown } = require('./connectwiseMarkdownRenderer');
+const { parseBoardClosedStatusRules, resolveAdditionalRouting } = require('../connectwiseRoutingConfig');
 
 const BOARD_KINDS = Object.freeze({
   'service-boards': { path: '/service/boards', conditions: 'inactiveFlag=false and projectFlag=false', active: (row) => row.inactiveFlag !== true && row.projectFlag !== true },
@@ -24,6 +25,23 @@ function encodeId(value) {
   return encodeURIComponent(id);
 }
 function safeError(code, message, statusCode, ambiguous = false) { return Object.assign(new Error(message), { code, ...(statusCode ? { statusCode } : {}), ...(ambiguous ? { ambiguous: true } : {}) }); }
+function classifyTicketTerminal(ticket, connection) {
+  const boardId = String(ticket?.board?.id ?? '').trim();
+  const statusId = String(ticket?.status?.id ?? '').trim();
+  const validReference = (value) => /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value));
+  if (!validReference(boardId) || !validReference(statusId) || typeof ticket?.closedFlag !== 'boolean') {
+    throw safeError('CONNECTWISE_TICKET_STATE_UNKNOWN', 'ConnectWise returned an incomplete or unsupported ticket Board or status.');
+  }
+  if (ticket.closedFlag === true) return { boardId, statusId, terminal: true };
+
+  let boardRules;
+  try { boardRules = parseBoardClosedStatusRules(setting(connection, 'BoardClosedStatusRules')); }
+  catch { throw safeError('CONNECTWISE_TICKET_STATE_UNKNOWN', 'ConnectWise ticket terminal-status settings are invalid.'); }
+  const closedStatusIds = boardRules === null
+    ? String(setting(connection, 'AdditionalClosedStatusIds') || '').split(',').map((id) => id.trim()).filter(Boolean)
+    : (boardRules[boardId] || []);
+  return { boardId, statusId, terminal: closedStatusIds.includes(statusId) };
+}
 function toOption(row, metadata) {
   const id = row?.id;
   const label = String(row?.name ?? row?.label ?? '').trim();
@@ -161,11 +179,15 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
     const description = renderConnectWiseMarkdown({ candidate: input.candidate, content: input.content });
     const signalType = String(input.candidate?.identity?.signalType || input.candidate?.signal?.type || '').toUpperCase();
     const markers = { VULNERABILITY: 'Action1:VULNERABILITY', UPDATE: 'Action1:UPDATE', OFFLINE: 'Action1:OFFLINE', REBOOT_REQUIRED: 'Action1:REBOOT_REQUIRED', AUTOMATION_FAILED: 'Action1:AUTOMATION_FAILED' };
+    const additionalRouting = resolveAdditionalRouting(signalType, connection);
+    const routingValue = (field, settingName) => additionalRouting
+      ? additionalRouting[field]
+      : setting(connection, settingName);
     const references = {
       company: route.destinationId || route.haloClientId || route.companyId,
-      board: setting(connection, 'ServiceBoardId'),
-      status: setting(connection, 'InitialStatusId'),
-      type: setting(connection, 'TicketTypeId')
+      board: routingValue('boardId', 'ServiceBoardId'),
+      status: routingValue('initialStatusId', 'InitialStatusId'),
+      type: routingValue('ticketTypeId', 'TicketTypeId')
     };
     for (const [field, value] of Object.entries(references)) {
       const normalized = String(value ?? '').trim();
@@ -179,7 +201,8 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
       externalXRef: markers[signalType]
     };
     for (const [field, settingName] of [['subType', 'TicketSubtypeId'], ['item', 'TicketItemId'], ['priority', 'PriorityId'], ['source', 'SourceId']]) {
-      const value = String(setting(connection, settingName) || '').trim();
+      const routeField = { TicketSubtypeId: 'ticketSubtypeId', TicketItemId: 'ticketItemId', PriorityId: 'priorityId', SourceId: 'sourceId' }[settingName];
+      const value = String(routingValue(routeField, settingName) || '').trim();
       if (!value) continue;
       if (!/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger(Number(value))) throw safeError('CONNECTWISE_TICKET_CONFIGURATION_INVALID', `A valid ${field} reference is required before ticket creation.`);
       payload[field] = { id: Number(value) };
@@ -208,15 +231,13 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
     const ticketId = String(input.externalTicketRef?.id || '').trim();
     if (!/^\d{1,20}$/.test(ticketId)) throw safeError('CONNECTWISE_TICKET_REFERENCE_INVALID', 'The stored ConnectWise ticket reference is invalid.');
     try {
-      const response = await api.request({ transport, connection, path: `/service/tickets/${encodeURIComponent(ticketId)}`, query: { fields: 'id,recordType,company/id,status/id,status/name,closedFlag' } });
+      const response = await api.request({ transport, connection, path: `/service/tickets/${encodeURIComponent(ticketId)}`, query: { fields: 'id,recordType,company/id,board/id,status/id,status/name,closedFlag' } });
       const ticket = response.data;
-      if (!ticket || Array.isArray(ticket) || String(ticket.id) !== ticketId || ticket.recordType !== 'ServiceTicket' || !ticket.company || !ticket.status || typeof ticket.closedFlag !== 'boolean') throw safeError('CONNECTWISE_TICKET_STATE_UNKNOWN', 'ConnectWise returned an incomplete or unsupported ticket record.');
+      if (!ticket || Array.isArray(ticket) || String(ticket.id) !== ticketId || ticket.recordType !== 'ServiceTicket' || !ticket.company) throw safeError('CONNECTWISE_TICKET_STATE_UNKNOWN', 'ConnectWise returned an incomplete or unsupported ticket record.');
       const expectedCompany = String(input.expectedRoute?.destinationId || input.expectedRoute?.haloClientId || '').trim();
       if (!expectedCompany || String(ticket.company.id) !== expectedCompany) throw safeError('CONNECTWISE_TICKET_OWNERSHIP_MISMATCH', 'The linked ticket does not belong to the currently mapped company.');
-      const statusId = String(ticket.status.id ?? '').trim();
-      if (!statusId) throw safeError('CONNECTWISE_TICKET_STATE_UNKNOWN', 'ConnectWise returned an incomplete ticket status.');
-      const additionalClosed = String(setting(connection, 'AdditionalClosedStatusIds') || '').split(',').map((id) => id.trim()).filter(Boolean);
-      return { state: 'found', openState: ticket.closedFlag || additionalClosed.includes(statusId) ? 'closed' : 'open', externalTicketRef: { id: ticketId, displayId: ticketId }, observedStatusId: statusId, ...(ticket.status.name ? { observedStatusName: String(ticket.status.name).slice(0, 160) } : {}) };
+      const classification = classifyTicketTerminal(ticket, connection);
+      return { state: 'found', openState: classification.terminal ? 'closed' : 'open', externalTicketRef: { id: ticketId, displayId: ticketId }, observedStatusId: classification.statusId, ...(ticket.status.name ? { observedStatusName: String(ticket.status.name).slice(0, 160) } : {}) };
     } catch (error) {
       if (error.statusCode !== 404) throw error;
       try { await api.request({ transport, connection, path: '/system/info' }); }
@@ -241,17 +262,15 @@ function createConnectWiseAdapter({ clientId = CONNECTWISE_CLIENT_ID, api = crea
       throw safeError('CONNECTWISE_UPDATE_INPUT_INVALID', 'The ConnectWise ticket update request is incomplete or does not match the mapped company.');
     }
 
-    const ticketResponse = await api.request({ transport, connection, path: `/service/tickets/${encodeURIComponent(ticketId)}`, query: { fields: 'id,recordType,summary,company/id,status/id,closedFlag' } });
+    const ticketResponse = await api.request({ transport, connection, path: `/service/tickets/${encodeURIComponent(ticketId)}`, query: { fields: 'id,recordType,summary,company/id,board/id,status/id,closedFlag' } });
     const ticket = ticketResponse.data;
     if (!ticket || Array.isArray(ticket) || String(ticket.id) !== ticketId || ticket.recordType !== 'ServiceTicket'
       || typeof ticket.summary !== 'string' || [...ticket.summary].length > 100
-      || !ticket.company || !ticket.status || typeof ticket.closedFlag !== 'boolean' || !String(ticket.status.id ?? '').trim()) {
+      || !ticket.company) {
       throw safeError('CONNECTWISE_TICKET_STATE_UNKNOWN', 'ConnectWise returned an incomplete or unsupported ticket record.');
     }
     if (String(ticket.company.id) !== expectedCompany) throw safeError('CONNECTWISE_TICKET_OWNERSHIP_MISMATCH', 'The linked ticket does not belong to the currently mapped company.');
-    const statusId = String(ticket.status.id);
-    const closedStatusIds = String(setting(connection, 'AdditionalClosedStatusIds') || '').split(',').map((id) => id.trim()).filter(Boolean);
-    if (ticket.closedFlag === true || closedStatusIds.includes(statusId)) throw safeError('CONNECTWISE_TICKET_CLOSED', 'The linked ConnectWise ticket is now closed or resolved and was not updated.');
+    if (classifyTicketTerminal(ticket, connection).terminal) throw safeError('CONNECTWISE_TICKET_CLOSED', 'The linked ConnectWise ticket is now closed or resolved and was not updated.');
 
     const eligibility = await companyEligibility(api, transport, connection, expectedCompany);
     if (!eligibility.eligible) throw safeError('CONNECTWISE_COMPANY_INELIGIBLE', eligibility.reason || 'The mapped company cannot receive tickets.');

@@ -303,6 +303,39 @@ async function runActiveProviderCapturedWithCommonRulesTest() {
   assert.deepStrictEqual(reads[1], ['provider-alpha'], 'mapping reads are scoped to the captured provider');
 }
 
+async function runConnectWiseRoutingSettingsLoadedTest() {
+  const requestedKeys = [];
+  const storedRoute = JSON.stringify([{
+    boardId: 'board-2', initialStatusId: 'status-2', ticketTypeId: 'type-2', ticketSubtypeId: '',
+    ticketItemId: '', priorityId: '', sourceId: '', signals: ['UPDATE', 'VULNERABILITY']
+  }]);
+  const runtimeConfig = await loadRuntimeConfig({
+    settings: {
+      async all(keys) {
+        requestedKeys.push([...keys]);
+        if (keys.includes('TicketingActiveProvider')) return {
+          TicketingActiveProvider: 'connectwise-psa',
+          TicketingProvider_connectwise_psa_ServiceBoardId: 'board-1',
+          TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '4,5'
+        };
+        return {
+          TicketingProvider_connectwise_psa_ServiceBoardId: 'board-1',
+          TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '4,5',
+          TicketingProvider_connectwise_psa_AdditionalRoutings: storedRoute,
+          TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"board-1":["4","5"],"old-board":["9"]}'
+        };
+      }
+    },
+    db: { async all() { return []; } }
+  });
+  assert(requestedKeys[1].includes('TicketingProvider_connectwise_psa_AdditionalRoutings'));
+  assert(requestedKeys[1].includes('TicketingProvider_connectwise_psa_BoardClosedStatusRules'));
+  assert.equal(runtimeConfig.connectwiseRouting.additionalRoutings.length, 1);
+  assert.deepStrictEqual(runtimeConfig.connectwiseRouting.initializedBoardClosedStatusRules, {
+    'board-1': ['4', '5'], 'old-board': ['9']
+  });
+}
+
 async function runRuntimeSnapshotDefersProviderReadsAndMappingsTest() {
   const requested = [];
   const runtimeContext = {
@@ -333,7 +366,7 @@ async function runRuntimeSnapshotDefersProviderReadsAndMappingsTest() {
   assert.deepEqual(requested[1].params, ['provider-alpha'], 'provider mappings are fetched only after planning and scoped by the captured provider');
 }
 
-runActiveProviderCapturedWithCommonRulesTest().then(runRuntimeSnapshotDefersProviderReadsAndMappingsTest).then(() => run()).catch((error) => {
+runActiveProviderCapturedWithCommonRulesTest().then(runConnectWiseRoutingSettingsLoadedTest).then(runRuntimeSnapshotDefersProviderReadsAndMappingsTest).then(() => run()).catch((error) => {
   console.error(error);
   process.exit(1);
 });

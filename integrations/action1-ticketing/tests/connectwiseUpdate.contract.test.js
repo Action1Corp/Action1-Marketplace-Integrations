@@ -21,7 +21,7 @@ const input = (overrides = {}) => ({
   externalTicketRef: { id: '123' }, expectedRoute: { destinationId: '42' },
   preparedTicket: { summary: 'New summary', initialDescription: UPDATED_DESCRIPTION, company: { id: 42 } }, ...overrides
 });
-const ticket = (overrides = {}) => ({ id: 123, recordType: 'ServiceTicket', summary: 'Old summary', company: { id: 42 }, status: { id: 6 }, closedFlag: false, ...overrides });
+const ticket = (overrides = {}) => ({ id: 123, recordType: 'ServiceTicket', summary: 'Old summary', company: { id: 42 }, board: { id: 1 }, status: { id: 6 }, closedFlag: false, ...overrides });
 const note = (overrides = {}) => ({ id: 8, detailDescriptionFlag: true, text: 'Old description', ...overrides });
 
 function transportFor({ ticketResponse = ticket(), pages = [[note()]], patchResults = [], postResults = [], statusRows = [{ id: 2, disallowSavingFlag: false }], company = { id: 42, deletedFlag: false, status: { id: 2 } } } = {}) {
@@ -81,7 +81,9 @@ async function run() {
   assert.strictEqual(patches[1].data[0].path, 'text');
   assert.strictEqual(patches[1].data[0].value, input().preparedTicket.initialDescription, 'Replace PATCH sends the prepared Markdown description');
   assert(patches.every((call) => call.maxAttempts === 1), 'each write has one transport attempt');
-  assert(paged.calls.find((call) => call.method === 'GET' && new URL(call.url).pathname.endsWith('/service/tickets/123')));
+  const existingTicketRead = paged.calls.find((call) => call.method === 'GET' && new URL(call.url).pathname.endsWith('/service/tickets/123'));
+  assert(existingTicketRead);
+  assert(new URL(existingTicketRead.url).searchParams.get('fields').includes('board/id'), 'UPDATE includes Board identity in its existing ticket read');
 
   const current = transportFor({ ticketResponse: ticket({ summary: 'New summary' }), pages: [[note({ text: UPDATED_DESCRIPTION })]] });
   assert.deepStrictEqual(await adapter.updateTicket({ input: input(), connection, transport: current.transport }), { ok: true });
@@ -140,6 +142,20 @@ async function run() {
   assert.strictEqual(closed.calls.filter((call) => call.method === 'PATCH').length, 0);
   const resolved = transportFor({ ticketResponse: ticket({ status: { id: 9 } }) });
   await rejected(adapter.updateTicket({ input: input(), connection: { ...connection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '9' }, transport: resolved.transport }), 'CONNECTWISE_TICKET_CLOSED');
+  const boardResolved = transportFor({ ticketResponse: ticket({ status: { id: 6 } }) });
+  await rejected(adapter.updateTicket({ input: input(), connection: { ...connection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '6', TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"1":["6"]}' }, transport: boardResolved.transport }), 'CONNECTWISE_TICKET_CLOSED');
+  const otherBoardResolved = transportFor({ ticketResponse: ticket({ status: { id: 9 }, summary: 'New summary' }), pages: [[note({ text: UPDATED_DESCRIPTION })]] });
+  assert.deepStrictEqual(await adapter.updateTicket({ input: input(), connection: { ...connection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '9', TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"2":["9"]}' }, transport: otherBoardResolved.transport }), { ok: true }, 'UPDATE re-read ignores another Board rule and an initialized map does not apply legacy global IDs');
+  assert.strictEqual(otherBoardResolved.calls.filter((call) => call.method === 'GET' && new URL(call.url).pathname.endsWith('/service/tickets/123')).length, 1, 'Board identity comes from the existing UPDATE read without another ticket GET');
+  const missingBoardRead = transportFor({ ticketResponse: ticket({ board: undefined, closedFlag: true }) });
+  await rejected(adapter.updateTicket({ input: input(), connection, transport: missingBoardRead.transport }), 'CONNECTWISE_TICKET_STATE_UNKNOWN');
+  assert.strictEqual(missingBoardRead.calls.filter((call) => call.method === 'PATCH').length, 0, 'missing Board identity prevents UPDATE writes');
+  const malformedBoardRead = transportFor({ ticketResponse: ticket({ board: { id: 'invalid' } }) });
+  await rejected(adapter.updateTicket({ input: input(), connection, transport: malformedBoardRead.transport }), 'CONNECTWISE_TICKET_STATE_UNKNOWN');
+  assert.strictEqual(malformedBoardRead.calls.filter((call) => call.method === 'PATCH').length, 0, 'malformed Board identity prevents UPDATE writes');
+  const malformedRuleRead = transportFor({ ticketResponse: ticket() });
+  await rejected(adapter.updateTicket({ input: input(), connection: { ...connection, TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{' }, transport: malformedRuleRead.transport }), 'CONNECTWISE_TICKET_STATE_UNKNOWN');
+  assert.strictEqual(malformedRuleRead.calls.filter((call) => call.method === 'PATCH').length, 0, 'malformed initialized Board rules fail safely before UPDATE writes');
   const missing = transportFor();
   await rejected(adapter.updateTicket({ input: input(), connection, transport: async (options) => {
     missing.calls.push(options);

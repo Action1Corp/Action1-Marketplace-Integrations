@@ -1,6 +1,7 @@
 const schema = require('./ui/settingsSchema.json');
 const { INITIAL_PROVIDER_ID } = require('./providerRegistry');
 const { normalizeConnectWiseCustomServer, validateConnectWiseConnection } = require('./providers/connectwiseApi');
+const { normalizeConnectWiseRoutingSettings } = require('./connectwiseRoutingConfig');
 
 const ACTIVE_PROVIDER_KEY = 'TicketingActiveProvider';
 const SECRET_MASK = '***';
@@ -28,6 +29,8 @@ const CONNECTWISE_FIELDS = Object.freeze([
   { key: 'PriorityId', label: 'Priority', type: 'text', required: false },
   { key: 'SourceId', label: 'Source', type: 'text', required: false },
   { key: 'AdditionalClosedStatusIds', label: 'Additional Closed/Resolved Statuses', type: 'text', required: false },
+  { key: 'AdditionalRoutings', label: 'Additional Routings', type: 'text', required: false },
+  { key: 'BoardClosedStatusRules', label: 'Board Closed Status Rules', type: 'text', required: false },
   { key: 'TicketContentUpdateMode', label: 'Ticket Content Update Mode', type: 'select', required: false, defaultValue: 'replace-original-description', options: [
     { value: 'replace-original-description', label: 'Replace Original Description' },
     { value: 'append-new-note', label: 'Append New Note' }
@@ -151,6 +154,14 @@ async function saveProviderSettings(context, request = {}, options = {}) {
   const fieldsByKey = new Map(definition.fields.map((field) => [buildProviderSettingKey(providerId, field.key), field]));
   const providerKeys = Array.from(fieldsByKey.keys());
   const oldProviderSettings = await readSettings(context, providerKeys);
+  if (providerId === INITIAL_PROVIDER_ID) {
+    const effectiveProviderSettings = { ...oldProviderSettings, ...providerValues };
+    try {
+      normalizeConnectWiseRoutingSettings(effectiveProviderSettings);
+    } catch (error) {
+      return { ok: false, code: error.code || 'provider_setting_invalid', message: 'One or more provider settings are invalid.' };
+    }
+  }
   const hasProviderSubmission = Object.keys(providerValues).length > 0;
   if (hasProviderSubmission) for (const [key, field] of fieldsByKey) {
     const effective = Object.prototype.hasOwnProperty.call(providerValues, key) ? providerValues[key] : oldProviderSettings[key];

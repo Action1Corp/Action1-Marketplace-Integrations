@@ -4,6 +4,7 @@ import { UI_PROVIDER_REGISTRY } from './providerRegistry';
 import { isCurrentProviderRequest } from './providerSettingsState.mjs';
 import { hasSavedConnection } from './connectionState.mjs';
 import { buildSettingsSettingsPayload } from './settingsSavePayload.mjs';
+import { beginDiscoveryEpoch, createDiscoveryFingerprint, isDiscoveryEpochCurrent } from './providers/connectwiseRoutingUiState.mjs';
 import {
   getEffectiveSettingValue as resolveEffectiveSettingValue,
   serializeSettingValue as resolveSerializedSettingValue,
@@ -337,6 +338,7 @@ function Settings({ integration }) {
     storedSecrets
   });
   const requestGeneration = useRef(0);
+  const routeDiscoveryGenerations = useRef(new Map());
   const settingsRef = useRef(settings);
   const viewedProviderRef = useRef(viewedProviderId);
   useEffect(() => { settingsRef.current = settings; viewedProviderRef.current = viewedProviderId; }, [settings, viewedProviderId]);
@@ -371,49 +373,58 @@ function Settings({ integration }) {
   const hasUnsavedChanges = JSON.stringify(buildSavePayload(settings)) !== JSON.stringify(buildSavePayload(savedSettingsSnapshot));
 
   const loadDiscovery = async (settingsSnapshot, options = {}) => {
-    const { silent = false, storedSecretsSnapshot = storedSecrets } = options;
+    const { silent = false, storedSecretsSnapshot = storedSecrets, discoveryBoardId = '' } = options;
     if (!silent) setDiscoveryRefreshed(false);
     if (!hasSavedConnection({ providerId: viewedProviderId, provider: viewedProvider, savedSettings: settingsSnapshot, storedSecrets: storedSecretsSnapshot })) {
+      if (discoveryBoardId) throw new Error('ConnectWise connection is not configured. Save the connection before refreshing route options.');
       setDiscoveryState({ loading: false, error: '', loaded: false, data: { teams: [], ticketTypes: [], statuses: [], categories: [], ticketTypeDetail: null } });
       return;
     }
-    setDiscoveryState((current) => ({
+    if (!discoveryBoardId) setDiscoveryState((current) => ({
       ...current,
       loading: true,
       error: silent ? current.error : ''
     }));
-    const requestId = ++requestGeneration.current;
-    const snapshotFingerprint = JSON.stringify(settingsSnapshot);
+    const epoch = beginDiscoveryEpoch(requestGeneration, routeDiscoveryGenerations, discoveryBoardId);
+    const requestId = epoch.id;
+    const requestSettings = discoveryBoardId ? { ...settingsSnapshot, TicketingProvider_connectwise_psa_ServiceBoardId: discoveryBoardId } : settingsSnapshot;
+    const snapshotFingerprint = discoveryBoardId ? '' : createDiscoveryFingerprint(settingsSnapshot, viewedProviderId, viewedProvider?.connectionSettingKeys || []);
     const requestIdentity = { providerId: viewedProviderId, generation: requestId, settingsFingerprint: snapshotFingerprint };
+    const requestIsCurrent = () => isDiscoveryEpochCurrent(epoch, requestGeneration, routeDiscoveryGenerations, viewedProviderRef.current, viewedProviderId)
+      && (discoveryBoardId || isCurrentProviderRequest(requestIdentity, { providerId: viewedProviderRef.current, generation: requestGeneration.current, settingsFingerprint: createDiscoveryFingerprint(settingsRef.current, viewedProviderId, viewedProvider?.connectionSettingKeys || []) }));
 
     try {
       const response = await fetch(`/api/integrations/${integration}/actions/${DISCOVERY_ACTION_ID}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerId: viewedProviderId, settings: buildActionPayload(settingsSnapshot) })
+        body: JSON.stringify({ providerId: viewedProviderId, settings: buildActionPayload(requestSettings) })
       });
       const data = await response.json();
-      if (!isCurrentProviderRequest(requestIdentity, { providerId: viewedProviderRef.current, generation: requestGeneration.current, settingsFingerprint: JSON.stringify(settingsRef.current) })) return;
+      if (!requestIsCurrent()) return;
       if (!response.ok || data?.ok === false) {
         throw new Error(data?.message || 'Unable to load Action1 Ticketing discovery data.');
       }
 
-      setDiscoveryState({
-        loading: false,
-        error: '',
-        loaded: true,
-        data: {
+      const discoveryData = {
           teams: Array.isArray(data?.teams) ? data.teams : [],
           ticketTypes: Array.isArray(data?.ticketTypes) ? data.ticketTypes : [],
           statuses: Array.isArray(data?.statuses) ? data.statuses : [],
           categories: Array.isArray(data?.categories) ? data.categories : [],
           ticketTypeDetail: data?.ticketTypeDetail || null,
           optionsByKind: data?.optionsByKind && typeof data.optionsByKind === 'object' ? data.optionsByKind : {}
-        }
+        };
+      if (discoveryBoardId) return discoveryData;
+      setDiscoveryState({
+        loading: false,
+        error: '',
+        loaded: true,
+        data: discoveryData
       });
       if (!silent) setDiscoveryRefreshed(true);
+      return discoveryData;
     } catch (error) {
-      if (!isCurrentProviderRequest(requestIdentity, { providerId: viewedProviderRef.current, generation: requestGeneration.current, settingsFingerprint: JSON.stringify(settingsRef.current) })) return;
+      if (!requestIsCurrent()) return;
+      if (discoveryBoardId) throw error;
       setDiscoveryState((current) => ({
         ...current,
         loading: false,
@@ -487,6 +498,7 @@ function Settings({ integration }) {
   const save = async (event) => {
     event.preventDefault(); setSaving(true); setSaveMessage('');
     try {
+      if (viewedProvider?.validateSettings) viewedProvider.validateSettings(settings, savedSettingsSnapshot);
       const payload = buildSavePayload(settings);
       const response = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const result = await response.json().catch(() => ({}));
@@ -1147,6 +1159,9 @@ function Settings({ integration }) {
 
           if (groupName === 'Lifecycle') {
             const RoutingFields = viewedProvider?.RoutingFields;
+            if (viewedProviderId === 'connectwise-psa' && RoutingFields) {
+              return <RoutingFields key={groupName} settings={settings} savedSettings={savedSettingsSnapshot} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} />;
+            }
             const lifecycleSetting = fields.find((setting) => setting.key === 'TicketingExistingOpenTicketBehavior');
             return <section key={groupName} className="glass-panel" aria-label="Ticket configuration" style={{ padding: 24, background: '#fff', border: '1px solid #dcdcdc', borderRadius: 10 }}>
               <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingBottom: 16, marginBottom: 20, borderBottom: '1px solid #ececec', flexWrap: 'wrap' }}>
@@ -1156,7 +1171,7 @@ function Settings({ integration }) {
                 </button>
               </header>
               <style>{`@keyframes action1-settings-spin { to { transform: rotate(360deg); } }`}</style>
-              {RoutingFields ? <RoutingFields settings={settings} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} /> : <>
+              {RoutingFields ? <RoutingFields settings={settings} savedSettings={savedSettingsSnapshot} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} /> : <>
                 <p style={{ color: '#526173' }}>Routing fields are supplied by the selected ticketing system. Shared lifecycle behavior applies to the active system.</p>
                 {lifecycleSetting && renderField(lifecycleSetting)}
               </>}

@@ -264,7 +264,10 @@ async function runConnectWiseLifecycleCreateAndAppendUpdateTest() {
   };
   const requests = [];
   const ticketSummaries = new Map();
+  const ticketBoards = new Map();
   const appendedNotes = [];
+  const closedTicketIds = new Set();
+  let failNextTicketCreate = false;
   let nextTicketId = 540;
   const transport = async (request) => {
     requests.push(request);
@@ -276,14 +279,16 @@ async function runConnectWiseLifecycleCreateAndAppendUpdateTest() {
       return { status: 201, data: { id: 900 + appendedNotes.length, text: request.data.text, internalAnalysisFlag: true } };
     }
     if (path.endsWith('/service/tickets') && request.method === 'POST') {
+      if (failNextTicketCreate) { failNextTicketCreate = false; return { status: 400, data: { code: 'synthetic-create-failure' } }; }
       const id = ++nextTicketId;
       ticketSummaries.set(String(id), request.data.summary);
+      ticketBoards.set(String(id), request.data.board.id);
       return { status: 201, data: { id } };
     }
     if (/\/service\/tickets\/\d+$/.test(path)) {
       const id = path.split('/').pop();
       if (request.method === 'PATCH') { ticketSummaries.set(id, request.data[0].value); return { status: 200, data: { id: Number(id), summary: ticketSummaries.get(id) } }; }
-      return { status: 200, data: { id: Number(id), recordType: 'ServiceTicket', summary: ticketSummaries.get(id), company: { id: 42 }, status: { id: 2 }, closedFlag: false } };
+      return { status: 200, data: { id: Number(id), recordType: 'ServiceTicket', summary: ticketSummaries.get(id), company: { id: 42 }, board: { id: ticketBoards.get(id) || 1 }, status: { id: 2 }, closedFlag: closedTicketIds.has(id) } };
     }
     throw new Error(`Unexpected synthetic ConnectWise request ${request.method} ${path}`);
   };
@@ -297,6 +302,30 @@ async function runConnectWiseLifecycleCreateAndAppendUpdateTest() {
   const samePrepared = await adapter.prepareTicket({ input: { candidate: work, content: buildTicketContentFromCandidate({ candidate: work }), effectiveRoute: work.routing }, connection });
   assert.strictEqual(stored.comparisonValue, samePrepared.comparisonValue, 'same Action1-managed content has a stable provider comparison');
   assert.strictEqual(stored.comparisonVersion, samePrepared.comparisonVersion, 'same Action1-managed content retains the comparison version');
+  connection.TicketingProvider_connectwise_psa_AdditionalRoutings = JSON.stringify([{
+    boardId: '20', initialStatusId: '21', ticketTypeId: '22', ticketSubtypeId: '', ticketItemId: '',
+    priorityId: '', sourceId: '', signals: ['AUTOMATION_FAILED']
+  }]);
+  connection.TicketingProvider_connectwise_psa_BoardClosedStatusRules = '{"1":[]}';
+  const operationCountBeforeRouteChange = requests.filter((request) => ['POST', 'PATCH'].includes(request.method)).length;
+  const sameContentAfterRouteChange = await service.runOnce({ candidates: [work] });
+  assert.strictEqual(sameContentAfterRouteChange.summary.skipped, 1, 'an existing open ticket with unchanged managed content is skipped after its signal route changes');
+  assert.strictEqual(requests.filter((request) => ['POST', 'PATCH'].includes(request.method)).length, operationCountBeforeRouteChange, 'a route-only change causes no ticket CREATE or UPDATE');
+  connection.TicketingProvider_connectwise_psa_BoardClosedStatusRules = '{"1":["2"]}';
+  closedTicketIds.add('541');
+  failNextTicketCreate = true;
+  const failedReplacement = await service.runOnce({ candidates: [work] });
+  assert.strictEqual(failedReplacement.summary.failed, 1, 'a failed replacement CREATE remains an isolated candidate failure');
+  assert.strictEqual((await fixture.correlations.getEndpointCorrelation(String(fixture.mapping.id), 'ep-1', 'AUTOMATION_FAILED')).externalTicketRef.id, '541', 'failed replacement CREATE preserves the old current correlation');
+  const replacement = await service.runOnce({ candidates: [work] });
+  assert.strictEqual(replacement.summary.created, 1, 'a terminal old-Board ticket uses normal replacement CREATE');
+  const replacementStored = await fixture.correlations.getEndpointCorrelation(String(fixture.mapping.id), 'ep-1', 'AUTOMATION_FAILED');
+  assert.strictEqual(replacementStored.externalTicketRef.id, '542', 'successful replacement updates the single current correlation');
+  assert(requests.some((request) => request.method === 'POST' && /\/service\/tickets$/.test(new URL(request.url).pathname) && request.data.board.id === 20), 'terminal replacement uses the currently effective Additional Routing Board');
+  closedTicketIds.delete('541');
+  const reopenedOldTicket = await service.runOnce({ candidates: [work] });
+  assert.strictEqual(reopenedOldTicket.summary.created, 0, 'reopening a replaced ticket does not cause an old-ticket replacement');
+  assert.strictEqual((await fixture.correlations.getEndpointCorrelation(String(fixture.mapping.id), 'ep-1', 'AUTOMATION_FAILED')).externalTicketRef.id, '542');
   const groupedWork = {
     ticketModel: 'grouped',
     identity: { orgLinkId: String(fixture.mapping.id), signalType: 'AUTOMATION_FAILED', identityKey: `${fixture.mapping.id}|AUTOMATION_FAILED|inst-grouped` },
@@ -312,8 +341,10 @@ async function runConnectWiseLifecycleCreateAndAppendUpdateTest() {
   };
   const groupedCreate = await service.runOnce({ candidates: [groupedWork] });
   assert.strictEqual(groupedCreate.summary.created, 1, 'grouped automation signal creates through the same shared lifecycle');
+  const groupedPost = requests.find((request) => request.method === 'POST' && /\/service\/tickets$/.test(new URL(request.url).pathname) && request.data.externalXRef === 'Action1:AUTOMATION_FAILED' && request.data.board.id === 20);
+  assert(groupedPost, 'a new grouped candidate uses the currently assigned Additional Routing');
   const groupedStored = await fixture.correlations.getGroupedCorrelation(String(fixture.mapping.id), 'AUTOMATION_FAILED', 'inst-grouped');
-  assert.strictEqual(groupedStored.externalTicketRef.id, '542', 'grouped automation uses its existing automation-instance correlation identity');
+  assert.strictEqual(groupedStored.externalTicketRef.id, '543', 'grouped automation uses its existing automation-instance correlation identity');
   assert.strictEqual(groupedCreate.results[0].identityKey, `${fixture.mapping.id}|AUTOMATION_FAILED|inst-grouped`);
   const postCountBeforeUpdate = requests.filter((request) => request.method === 'POST').length;
   const changed = { ...work, endpoint: { ...work.endpoint, name: 'Host 1 Updated' } };

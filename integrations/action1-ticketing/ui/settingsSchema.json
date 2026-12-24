@@ -330,6 +330,18 @@
     "visible": false
   },
   {
+    "key": "TicketingProvider_connectwise_psa_AdditionalRoutings",
+    "label": "ConnectWise Additional Routings",
+    "type": "text",
+    "visible": false
+  },
+  {
+    "key": "TicketingProvider_connectwise_psa_BoardClosedStatusRules",
+    "label": "ConnectWise Board Closed Status Rules",
+    "type": "text",
+    "visible": false
+  },
+  {
     "key": "TicketingProvider_connectwise_psa_TicketContentUpdateMode",
     "label": "ConnectWise Ticket Content Update Mode",
     "type": "select",

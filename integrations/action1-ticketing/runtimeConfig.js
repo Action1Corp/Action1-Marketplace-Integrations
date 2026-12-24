@@ -1,6 +1,7 @@
 const { listMappings } = require('./mappingStore');
 const { INITIAL_PROVIDER_ID } = require('./providerRegistry');
 const { ACTIVE_PROVIDER_KEY, COMMON_SETTING_KEYS, getOwnedSettingKeys } = require('./providerSettings');
+const { normalizeConnectWiseRoutingSettings } = require('./connectwiseRoutingConfig');
 
 const EXISTING_OPEN_TICKET_BEHAVIOR = Object.freeze({
   UPDATE_EXISTING_OPEN: 'update_existing_open',
@@ -96,6 +97,8 @@ function normalizeMappingRows(rows) {
 
 function buildRuntimeConfig(input = {}) {
   const settings = input.settings && typeof input.settings === 'object' ? input.settings : {};
+  const providerId = String(input.providerId || INITIAL_PROVIDER_ID).trim();
+  const providerSettings = input.providerSettings && typeof input.providerSettings === 'object' ? { ...input.providerSettings } : {};
   const vulnerabilitySeverities = parseCsvList(settings.TicketingVulnerabilitySeverities, normalizeSignalSeverity);
   const updateSeverities = parseCsvList(settings.TicketingUpdateSeverities, normalizeSignalSeverity);
   const vulnerabilityEnabled = hasOwnSetting(settings, 'TicketingVulnerabilityEnabled')
@@ -107,8 +110,9 @@ function buildRuntimeConfig(input = {}) {
 
   return {
     schemaVersion: 1,
-    providerId: String(input.providerId || INITIAL_PROVIDER_ID).trim(),
-    providerSettings: input.providerSettings && typeof input.providerSettings === 'object' ? { ...input.providerSettings } : {},
+    providerId,
+    providerSettings,
+    ...(providerId === INITIAL_PROVIDER_ID ? { connectwiseRouting: normalizeConnectWiseRoutingSettings(providerSettings) } : {}),
     connections: {
       action1: { ...DEFAULT_ACTION1_CONNECTION },
       halo: {

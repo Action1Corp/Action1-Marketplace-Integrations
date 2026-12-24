@@ -18,6 +18,19 @@ function run() {
     TicketingOfflineEnabled: 'false', TicketingProvider_alpha_ClientId: 'a'
   });
   assert(alphaKeys.includes('TicketingProvider_alpha_ClientSecret'));
+
+  const connectwiseKeys = getOwnedSettingKeys('connectwise-psa');
+  assert(connectwiseKeys.includes('TicketingProvider_connectwise_psa_AdditionalRoutings'));
+  assert(connectwiseKeys.includes('TicketingProvider_connectwise_psa_BoardClosedStatusRules'));
+  const owned = filterSettingsForOwner({
+    TicketingProvider_connectwise_psa_AdditionalRoutings: '[]',
+    TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{}',
+    TicketingProvider_other_provider_AdditionalRoutings: '[]'
+  }, 'connectwise-psa');
+  assert.deepStrictEqual(owned, {
+    TicketingProvider_connectwise_psa_AdditionalRoutings: '[]',
+    TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{}'
+  }, 'new routing settings remain provider-owned');
 }
 
 run();

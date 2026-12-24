@@ -59,7 +59,8 @@ async function run() {
   assert.deepStrictEqual(getOwnedSettingKeys(providerId).sort(), [
     key('ApiRegion'), key('CustomServer'), key('CompanyId'), key('PublicApiKey'), key('PrivateApiKey'),
     key('ServiceBoardId'), key('InitialStatusId'), key('TicketTypeId'), key('TicketSubtypeId'), key('TicketItemId'),
-    key('PriorityId'), key('SourceId'), key('AdditionalClosedStatusIds'), key('TicketContentUpdateMode')
+    key('PriorityId'), key('SourceId'), key('AdditionalClosedStatusIds'), key('AdditionalRoutings'),
+    key('BoardClosedStatusRules'), key('TicketContentUpdateMode')
   ].sort());
   const contentMode = definition.fields.find((field) => field.key === 'TicketContentUpdateMode');
   assert.strictEqual(contentMode.defaultValue, 'replace-original-description');
@@ -91,6 +92,27 @@ async function run() {
   assert.strictEqual(modeContext.values[key('TicketContentUpdateMode')], 'append-new-note');
   const invalidMode = await saveProviderSettings(makeContext(), { providerId, settings: { ...valid, [key('TicketContentUpdateMode')]: 'silent-fallback' } });
   assert.strictEqual(invalidMode.ok, false, 'unsupported update modes are rejected');
+
+  const additionalRoutes = JSON.stringify([{
+    boardId: 'board-2', initialStatusId: 'status-2', ticketTypeId: 'type-2', ticketSubtypeId: '',
+    ticketItemId: '', priorityId: '', sourceId: '', signals: ['UPDATE', 'VULNERABILITY']
+  }]);
+  const routeContext = makeContext();
+  const routesSaved = await saveProviderSettings(routeContext, { providerId, settings: {
+    ...valid, [key('ServiceBoardId')]: 'board-1', [key('AdditionalRoutings')]: additionalRoutes,
+    [key('BoardClosedStatusRules')]: '{"board-1":["4"],"board-2":[]}'
+  } });
+  assert.strictEqual(routesSaved.ok, true, 'valid structured routing settings pass provider-owned structural validation');
+  assert.strictEqual(routeContext.values[key('AdditionalRoutings')], additionalRoutes);
+  const duplicateBoardSave = await saveProviderSettings(makeContext(), { providerId, settings: {
+    ...valid, [key('ServiceBoardId')]: 'board-1',
+    [key('AdditionalRoutings')]: JSON.stringify([{ ...JSON.parse(additionalRoutes)[0], boardId: 'board-1' }])
+  } });
+  assert.strictEqual(duplicateBoardSave.ok, false, 'an Additional Routing cannot reuse the Default Board');
+  const malformedRoutesSave = await saveProviderSettings(makeContext(), { providerId, settings: {
+    ...valid, [key('ServiceBoardId')]: 'board-1', [key('AdditionalRoutings')]: '{'
+  } });
+  assert.strictEqual(malformedRoutesSave.ok, false, 'malformed route JSON is rejected before settings writes');
 
   const rejected = makeContext();
   const invalidSave = await saveProviderSettings(rejected, { providerId, settings: {

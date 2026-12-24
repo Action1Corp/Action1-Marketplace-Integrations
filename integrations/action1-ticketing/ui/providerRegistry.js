@@ -2,6 +2,7 @@ export const INITIAL_PROVIDER_ID = 'connectwise-psa';
 import ConnectWiseConnectionFields from './providers/ConnectWiseConnectionFields.jsx';
 import ConnectWiseRoutingFields from './providers/ConnectWiseRoutingFields.jsx';
 import ConnectWiseDestinationMappingFields from './providers/ConnectWiseDestinationMappingFields.jsx';
+import { validateConnectWiseRoutingSettings } from './providers/connectwiseRoutingUiState.mjs';
 
 /**
  * Provider DestinationMappingFields receive the current bounded page as `options` and the
@@ -24,6 +25,7 @@ const CONNECTWISE_ROUTING_SETTING_KEYS = Object.freeze([
   'TicketingProvider_connectwise_psa_TicketTypeId', 'TicketingProvider_connectwise_psa_TicketSubtypeId',
   'TicketingProvider_connectwise_psa_TicketItemId', 'TicketingProvider_connectwise_psa_PriorityId',
   'TicketingProvider_connectwise_psa_SourceId', 'TicketingProvider_connectwise_psa_AdditionalClosedStatusIds',
+  'TicketingProvider_connectwise_psa_AdditionalRoutings', 'TicketingProvider_connectwise_psa_BoardClosedStatusRules',
   'TicketingProvider_connectwise_psa_TicketContentUpdateMode'
 ]);
 
@@ -37,6 +39,7 @@ const CONNECTWISE = Object.freeze({
   configured: false,
   ConnectionFields: ConnectWiseConnectionFields,
   RoutingFields: ConnectWiseRoutingFields,
+  validateSettings: validateConnectWiseRoutingSettings,
   DestinationMappingFields: ConnectWiseDestinationMappingFields,
   connectionSettingKeys: CONNECTWISE_CONNECTION_SETTING_KEYS,
   settingKeys: CONNECTWISE_CONNECTION_SETTING_KEYS,

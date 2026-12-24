@@ -8,6 +8,13 @@ function run() {
   const removedHaloOwnedKeys = ['TicketingResourceServer', 'TicketingAuthorisationServer', 'TicketingClientId', 'TicketingClientSecret', 'TicketingTeamId', 'TicketingTicketTypeId', 'TicketingCategory1Id', 'TicketingNewStatusId', 'TicketingClosedStatusIds'];
   for (const key of removedHaloOwnedKeys) assert.strictEqual(byKey.has(key), false, `${key} must not remain as a shared or Halo fallback setting`);
   assert.strictEqual(byKey.get('TicketingActiveProvider').defaultValue, 'connectwise-psa');
+  for (const key of [
+    'TicketingProvider_connectwise_psa_AdditionalRoutings',
+    'TicketingProvider_connectwise_psa_BoardClosedStatusRules'
+  ]) {
+    assert.strictEqual(byKey.get(key)?.type, 'text', `${key} should use scalar settings persistence`);
+    assert.strictEqual(byKey.get(key)?.visible, false, `${key} should remain hidden until the route UI slice`);
+  }
   assert.strictEqual(byKey.has('HaloTenant'), false, 'HaloTenant should not exist in Action1 Ticketing settings schema');
   assert(settingsSchema.every((row) => String(row.key || '').startsWith('Ticketing')), 'every Action1 Ticketing durable settings key should start with Ticketing');
 

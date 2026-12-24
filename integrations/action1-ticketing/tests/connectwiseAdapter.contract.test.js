@@ -97,6 +97,57 @@ async function run() {
   assert.strictEqual(prepared.payload.board.id, 1);
   assert(prepared.comparisonValue && prepared.comparisonVersion);
   assert.strictEqual(Object.hasOwn(prepared.payload, 'priority'), false, 'unset optional routing values are omitted');
+  const legacyPrepared = await adapter.prepareTicket({
+    input: { candidate: generatedCandidate, content: generatedContent, effectiveRoute: { destinationId: '42' } }, connection: cwConnection
+  });
+  assert.deepStrictEqual(legacyPrepared.payload, prepared.payload, 'zero Additional Routings preserve the existing CREATE payload exactly');
+  assert.strictEqual(legacyPrepared.comparisonValue, prepared.comparisonValue);
+
+  const additionalRouteConnection = {
+    ...cwConnection,
+    TicketingProvider_connectwise_psa_TicketSubtypeId: '70',
+    TicketingProvider_connectwise_psa_TicketItemId: '80',
+    TicketingProvider_connectwise_psa_PriorityId: '90',
+    TicketingProvider_connectwise_psa_SourceId: '100',
+    TicketingProvider_connectwise_psa_AdditionalRoutings: JSON.stringify([
+      { boardId: '20', initialStatusId: '21', ticketTypeId: '22', ticketSubtypeId: '', ticketItemId: '', priorityId: '', sourceId: '', signals: ['VULNERABILITY', 'AUTOMATION_FAILED'] },
+      { boardId: '30', initialStatusId: '31', ticketTypeId: '32', ticketSubtypeId: '33', ticketItemId: '34', priorityId: '35', sourceId: '36', signals: ['UPDATE'] }
+    ])
+  };
+  const contentForRoute = { summary: 'Stable summary', details: 'Stable description' };
+  const prepareForSignal = (signalType, connection = additionalRouteConnection) => adapter.prepareTicket({
+    input: { candidate: { identity: { signalType }, signal: { type: signalType } }, content: contentForRoute, effectiveRoute: { destinationId: '42' } },
+    connection
+  });
+  for (const [signalType, expected] of [
+    ['VULNERABILITY', [20, 21, 22]], ['AUTOMATION_FAILED', [20, 21, 22]], ['UPDATE', [30, 31, 32]],
+    ['OFFLINE', [1, 2, 3]], ['REBOOT_REQUIRED', [1, 2, 3]]
+  ]) {
+    const routed = await prepareForSignal(signalType);
+    assert.deepStrictEqual([routed.payload.board.id, routed.payload.status.id, routed.payload.type.id], expected, `${signalType} resolves its assigned route or Default`);
+    assert.strictEqual(routed.payload.company.id, 42, 'route selection leaves the mapped company unchanged');
+  }
+  const customOptional = await prepareForSignal('UPDATE');
+  assert.deepStrictEqual({ subType: customOptional.payload.subType, item: customOptional.payload.item, priority: customOptional.payload.priority, source: customOptional.payload.source }, {
+    subType: { id: 33 }, item: { id: 34 }, priority: { id: 35 }, source: { id: 36 }
+  }, 'all optional references come from the selected Additional Routing');
+  const customWithoutOptionals = await prepareForSignal('VULNERABILITY');
+  assert.deepStrictEqual(['subType', 'item', 'priority', 'source'].filter((field) => Object.hasOwn(customWithoutOptionals.payload, field)), [], 'blank custom optional values do not inherit Default values');
+  const changedRouteSettings = {
+    ...additionalRouteConnection,
+    TicketingProvider_connectwise_psa_AdditionalRoutings: JSON.stringify([
+      { boardId: '40', initialStatusId: '41', ticketTypeId: '42', ticketSubtypeId: '', ticketItemId: '', priorityId: '', sourceId: '', signals: ['VULNERABILITY', 'AUTOMATION_FAILED'] },
+      { boardId: '30', initialStatusId: '31', ticketTypeId: '32', ticketSubtypeId: '33', ticketItemId: '34', priorityId: '35', sourceId: '36', signals: ['UPDATE'] }
+    ])
+  };
+  const changedRoutePrepared = await prepareForSignal('VULNERABILITY', changedRouteSettings);
+  assert.notDeepStrictEqual(changedRoutePrepared.payload.board, customWithoutOptionals.payload.board);
+  assert.strictEqual(customWithoutOptionals.comparisonValue, changedRoutePrepared.comparisonValue, 'route settings are excluded from managed-content comparison');
+  const malformedRouting = await adapter.prepareTicket({
+    input: { candidate: { identity: { signalType: 'UPDATE' } }, content: contentForRoute, effectiveRoute: { destinationId: '42' } },
+    connection: { ...cwConnection, TicketingProvider_connectwise_psa_AdditionalRoutings: '{' }
+  }).then(() => null, (error) => error);
+  assert.strictEqual(malformedRouting.code, 'connectwise_routing_settings_invalid', 'malformed Additional Routing fails safely instead of falling back to Default');
   const configuredOptional = await adapter.prepareTicket({ input: { candidate: { signal: { type: 'UPDATE' } }, content: { summary: 'Update', details: 'Details' }, effectiveRoute: { destinationId: '42' } }, connection: {
     ...cwConnection,
     TicketingProvider_connectwise_psa_TicketSubtypeId: '7', TicketingProvider_connectwise_psa_TicketItemId: '8',
@@ -168,19 +219,66 @@ async function run() {
   assert.strictEqual(ineligible.code, 'CONNECTWISE_COMPANY_INELIGIBLE', 'ineligible destination company blocks ticket creation');
   assert.strictEqual(deniedPostCount, 0, 'ineligible company never reaches destination ticket POST');
 
+  const ticketReadQueries = [];
   const readTransport = async (options) => {
-    if (options.url.includes('/service/tickets/987')) return { status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, closedFlag: false, status: { id: 6 } } };
+    ticketReadQueries.push(options);
+    if (options.url.includes('/service/tickets/987')) return { status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, board: { id: 1 }, closedFlag: false, status: { id: 6 } } };
     throw new Error(`Unexpected request ${options.method} ${options.url}`);
   };
   const read = await adapter.getTicket({ input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: cwConnection, transport: readTransport });
   assert.strictEqual(read.state, 'found');
   assert.strictEqual(read.openState, 'open');
+  assert(new URL(ticketReadQueries[0].url).searchParams.get('fields').includes('board/id'), 'getTicket adds Board identity to the existing bounded read');
   const ownershipError = await adapter.getTicket({ input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '99' } }, connection: cwConnection, transport: readTransport }).then(() => null, (error) => error);
   assert.strictEqual(ownershipError.code, 'CONNECTWISE_TICKET_OWNERSHIP_MISMATCH', 'ticket owned by another mapped company is rejected');
   const closed = await adapter.getTicket({ input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: { ...cwConnection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '6' }, transport: readTransport });
   assert.strictEqual(closed.openState, 'closed', 'configured additional resolved status classifies a technically open ticket as closed for lifecycle');
-  const nativeClosed = await adapter.getTicket({ input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: cwConnection, transport: async (options) => ({ status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, closedFlag: true, status: { id: 16 } } }) });
+  const addedBoardStatus = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } },
+    connection: { ...cwConnection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '6', TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"1":["6"]}' },
+    transport: readTransport
+  });
+  assert.strictEqual(addedBoardStatus.openState, 'closed', 'an added Board rule applies to a currently correlated ticket on that Board');
+  const removedBoardStatus = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } },
+    connection: { ...cwConnection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '6', TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"1":[]}' },
+    transport: readTransport
+  });
+  assert.strictEqual(removedBoardStatus.openState, 'open', 'initialized Board rules are authoritative when a status is removed');
+  const otherBoardOnlyStatus = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } },
+    connection: { ...cwConnection, TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '6', TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"2":["6"]}' },
+    transport: readTransport
+  });
+  assert.strictEqual(otherBoardOnlyStatus.openState, 'open', 'a same-numbered status on a different Board is never applied');
+  const retainedOldBoardRule = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } },
+    connection: {
+      ...cwConnection,
+      TicketingProvider_connectwise_psa_ServiceBoardId: '2',
+      TicketingProvider_connectwise_psa_AdditionalClosedStatusIds: '',
+      TicketingProvider_connectwise_psa_BoardClosedStatusRules: '{"1":["6"]}'
+    },
+    transport: readTransport
+  });
+  assert.strictEqual(retainedOldBoardRule.openState, 'closed', 'a correlated ticket uses its retained original Board rule after the active route Board changes');
+  const nativeClosed = await adapter.getTicket({ input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: cwConnection, transport: async (options) => ({ status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, board: { id: 1 }, closedFlag: true, status: { id: 16 } } }) });
   assert.strictEqual(nativeClosed.openState, 'closed', 'native closedFlag classifies a closed ticket without requiring it in the additional list');
+  const missingBoard = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: cwConnection,
+    transport: async () => ({ status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, closedFlag: true, status: { id: 16 } } })
+  }).then(() => null, (error) => error);
+  assert.strictEqual(missingBoard.code, 'CONNECTWISE_TICKET_STATE_UNKNOWN', 'missing Board identity is unknown even when native closedFlag is true');
+  const invalidBoard = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: cwConnection,
+    transport: async () => ({ status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, board: { id: 'bad' }, closedFlag: false, status: { id: 16 } } })
+  }).then(() => null, (error) => error);
+  assert.strictEqual(invalidBoard.code, 'CONNECTWISE_TICKET_STATE_UNKNOWN', 'malformed Board identity is not classified as open, closed or missing');
+  const invalidStatus = await adapter.getTicket({
+    input: { externalTicketRef: { id: '987' }, expectedRoute: { destinationId: '42' } }, connection: cwConnection,
+    transport: async () => ({ status: 200, data: { id: 987, recordType: 'ServiceTicket', company: { id: 42 }, board: { id: 1 }, closedFlag: false, status: { id: 'bad' } } })
+  }).then(() => null, (error) => error);
+  assert.strictEqual(invalidStatus.code, 'CONNECTWISE_TICKET_STATE_UNKNOWN', 'malformed status identity is not classified as open, closed or missing');
   const missingTransport = async (options) => {
     if (options.url.includes('/service/tickets/987')) return { status: 404, data: 'Not found' };
     if (options.url.endsWith('/system/info')) return { status: 200, data: { version: 'synthetic' } };

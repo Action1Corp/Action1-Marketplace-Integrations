@@ -13,21 +13,26 @@ try {
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '' },
     setSettings() {}, discoveryState: { loading: true, loaded: false, data: { optionsByKind: {} } }
   }));
-  for (const label of ['Service Board', 'Initial Ticket Status', 'Ticket Type', 'Ticket Subtype', 'Ticket Item', 'Priority', 'Source', 'Additional closed statuses']) assert.match(html, new RegExp(label));
-  assert.match(html, /Service Board \*/);
-  assert.match(html, /Initial Ticket Status \*/);
-  assert.match(html, /Ticket Type \*/);
+  for (const label of ['Service board', 'Initial ticket status', 'Ticket type', 'Ticket subtype', 'Ticket item', 'Priority', 'Source', 'Additional closed statuses']) assert.match(html, new RegExp(label));
+  assert.match(html, /Service board \*/);
+  assert.match(html, /Initial ticket status \*/);
+  assert.match(html, /Ticket type \*/);
   const source = fs.readFileSync(path.join(process.cwd(), 'integrations/action1-ticketing/ui/providers/ConnectWiseRoutingFields.jsx'), 'utf8');
   assert.match(source, /role="listbox"/);
   assert.match(source, /aria-multiselectable="true"/);
   assert.match(html, /disabled/);
   assert.match(html, /Ticket content update mode/);
-  assert.match(html, /Replace Original Description/);
-  assert.match(html, /Append New Note/);
-  assert.match(html, /role="group" aria-labelledby="connectwise-content-mode-heading" style="background:#fbfbfc;border:1px solid #dcdcdc;border-radius:8px;padding:16px;min-width:0"/);
-  assert.match(html, /role="group" aria-labelledby="connectwise-open-ticket-heading" style="background:#fbfbfc;border:1px solid #dcdcdc;border-radius:8px;padding:16px;min-width:0"/);
-  assert.match(html, /grid-template-columns:200px minmax\(0, 400px\) minmax\(0, 1fr\)/);
+  assert.match(html, /Replace original description/);
+  assert.match(html, /Append new note/);
+  assert.match(html, /role="group" aria-labelledby="cw-content-mode-heading"/);
+  assert.match(html, /role="group" aria-labelledby="cw-open-ticket-heading"/);
+  assert.match(html, /All signals/);
+  assert.match(html, /Additional routings become available once the default routing is set up\./);
+  assert.doesNotMatch(html, /<h3>Additional Routings/);
+  assert.match(html, /Select status/);
+  assert.match(html, /Select type/);
   const configured = renderToStaticMarkup(createElement(RoutingFields, {
+    savedSettings: {},
     settings: {
       TicketingProvider_connectwise_psa_ServiceBoardId: '10',
       TicketingProvider_connectwise_psa_InitialStatusId: '22',
@@ -45,36 +50,41 @@ try {
   assert.match(configured, /Stale Resolved/);
   assert.doesNotMatch(configured, /Native Closed/);
   const emptyOptions = renderToStaticMarkup(createElement(RoutingFields, {
+    savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10', TicketingProvider_connectwise_psa_TicketTypeId: '30' },
     setSettings() {}, discoveryState: { loading: false, loaded: true, data: { optionsByKind: { 'service-boards': [{ id: '10', label: 'Board' }], 'board-statuses': [], 'board-types': [{ id: '30', label: 'Type' }], 'board-subtypes': [], 'board-items': [], priorities: [], sources: [] } } }
   }));
   assert.match(emptyOptions, /No options returned/);
-  assert.match(emptyOptions, /aria-label="Ticket Subtype" disabled/);
-  assert.match(emptyOptions, /aria-label="Ticket Item" disabled/);
+  assert.match(emptyOptions, /aria-label="Ticket subtype" disabled/);
+  assert.match(emptyOptions, /aria-label="Ticket item" disabled/);
   assert.match(emptyOptions, /aria-label="Source" disabled/);
   assert.doesNotMatch(emptyOptions, /<small[^>]*>No options returned<\/small>/);
   const emptyRequiredOptions = renderToStaticMarkup(createElement(RoutingFields, {
+    savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10' },
     setSettings() {}, discoveryState: { loading: false, loaded: true, data: { optionsByKind: {
       'service-boards': [{ id: '10', label: 'Board' }], 'board-statuses': [], 'board-types': [], priorities: [], sources: []
     } } }
   }));
-  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Initial Ticket Status"[^>]*required=""[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
-  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Ticket Type"[^>]*required=""[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
+  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Initial ticket status"[^>]*required=""[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
+  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Ticket type"[^>]*required=""[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
   const availableRequiredOptions = renderToStaticMarkup(createElement(RoutingFields, {
+    savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10' },
     setSettings() {}, discoveryState: { loading: false, loaded: true, data: { optionsByKind: {
       'service-boards': [{ id: '10', label: 'Board' }], 'board-statuses': [{ id: '20', label: 'New' }], 'board-types': [{ id: '30', label: 'Break-fix' }]
     } } }
   }));
-  assert.match(availableRequiredOptions, /aria-label="Initial Ticket Status" required=""(?! disabled)/);
-  assert.match(availableRequiredOptions, /aria-label="Ticket Type" required=""(?! disabled)/);
+  assert.match(availableRequiredOptions, /aria-label="Initial ticket status" required=""(?! disabled)/);
+  assert.match(availableRequiredOptions, /aria-label="Ticket type" required=""(?! disabled)/);
   const loadingRequiredOptions = renderToStaticMarkup(createElement(RoutingFields, {
+    savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10' }, setSettings() {},
     discoveryState: { loading: true, loaded: false, data: { optionsByKind: {} } }
   }));
   assert.doesNotMatch(loadingRequiredOptions, /<option value="">No options returned<\/option>/);
   const failedRequiredOptions = renderToStaticMarkup(createElement(RoutingFields, {
+    savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10' }, setSettings() {},
     discoveryState: { loading: false, loaded: false, error: 'discovery failed', data: { optionsByKind: {} } }
   }));
@@ -83,7 +93,7 @@ try {
     settings: { TicketingProvider_connectwise_psa_TicketContentUpdateMode: 'append-new-note' },
     setSettings() {}, discoveryState: { loading: false, loaded: false, data: { optionsByKind: {} } }
   }));
-  assert.match(appendSelected, /Append New Note/);
+  assert.match(appendSelected, /Append new note/);
   assert.match(appendSelected, /checked/);
   assert.match(appendSelected, /internal note/);
   assert.match(appendSelected, /ConnectWise technicians/);
@@ -121,7 +131,9 @@ try {
   const boardChange = commitRoutingFieldChange({ settings: selectedSettings, field: 'ServiceBoardId', value: '11', associations, setSettings: (next) => { selectedSettings = next; }, onRefresh: (...args) => refreshCalls.push(args) });
   assert.equal(boardChange.refreshDiscovery, true, 'Board selection must refresh board-dependent discovery');
   assert.equal(refreshCalls.length, 1, 'Board selection calls the existing refresh once');
-  assert.deepEqual(refreshCalls[0], [boardChange.nextSettings, { silent: true }]);
+  assert.deepEqual(refreshCalls[0], [boardChange.nextSettings, { silent: true }], 'Default Routing uses the existing global discovery state');
+  commitRoutingFieldChange({ settings: routing, field: 'ServiceBoardId', value: '12', associations, setSettings() {}, routeId: 'additional-0', onRefresh: (...args) => refreshCalls.push(args) });
+  assert.deepEqual(refreshCalls[1][1], { silent: true, discoveryBoardId: '12' }, 'Additional Routing requests discovery in its own board scope');
   assert.equal(applyRoutingFieldChange(routing, 'TicketTypeId', '99', associations).nextSettings.TicketingProvider_connectwise_psa_TicketSubtypeId, '', 'Type changes clear incompatible Subtype selections');
   assert.equal(applyRoutingFieldChange(routing, 'TicketTypeId', '99', associations).nextSettings.TicketingProvider_connectwise_psa_TicketItemId, '', 'Type changes clear incompatible Item selections');
   assert.equal(applyRoutingFieldChange(routing, 'TicketSubtypeId', '', associations).nextSettings.TicketingProvider_connectwise_psa_TicketItemId, '', 'Subtype changes clear incompatible Item selections');
