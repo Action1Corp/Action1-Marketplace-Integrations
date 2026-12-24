@@ -283,7 +283,7 @@ function RoutingEditor({ settings = {}, setSettings, discoveryState = {}, onRefr
       </div>
     </div>
     {discoveryState.error ? <p role="alert">{discoveryState.error}</p> : null}
-    {discoveryState.error && selectedBoard ? <button className="cw-action" type="button" onClick={() => onRefresh?.(settings, { silent: true, discoveryBoardId: selectedBoard })}>Retry discovery</button> : null}
+    {discoveryState.error && selectedBoard ? <button className="cw-action" type="button" onClick={() => onRefresh?.(settings, { silent: true })}>Retry discovery</button> : null}
     {discoveryState.loading ? <p role="status">Loading ConnectWise options…</p> : null}
   </>;
 }
@@ -326,6 +326,42 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
     if (newBoard && newBoard === oldBoard) nextSettings = updateBoardStatuses(nextSettings, savedSettings, newBoard, closed);
     setSettings(nextSettings);
   };
+  const refreshRoute = async (snapshot) => {
+    // The selected board belongs to the new snapshot, even before React re-renders.
+    const boardId = valueOf(snapshot, 'ServiceBoardId');
+    if (!boardId) return;
+    const requestId = (routeDiscoveryEpochs.current.get(boardId) || 0) + 1;
+    routeDiscoveryEpochs.current.set(boardId, requestId);
+    const update = (patch) => {
+      if (routeDiscoveryEpochs.current.get(boardId) !== requestId) return;
+      setRouteDiscovery(current => ({ ...current, [boardId]: { ...current[boardId], ...patch } }));
+    };
+    update({ loading: true, loaded: false, error: '' });
+    try {
+      const data = await onRefresh(snapshot, { silent: true, discoveryBoardId: boardId });
+      if (!data) throw new Error('Unable to load ConnectWise options. Retry discovery.');
+      update({ loading: false, loaded: true, data });
+    } catch (error) {
+      update({ loading: false, error: error?.message || 'Unable to load ConnectWise options. Retry discovery.' });
+    }
+  };
+
+  // Saved cards start collapsed. Start each board once, including under Strict Mode.
+  useEffect(() => {
+    for (const route of routes) {
+      if (route.boardId && !routeDiscoveryEpochs.current.has(route.boardId)) {
+        refreshRoute(withRouteSettings(settings, route));
+      }
+    }
+  }, [settings[ROUTES_KEY]]);
+
+  const refreshConfiguration = () => {
+    onRefresh(settings);
+    for (const route of routes) {
+      if (route.boardId) refreshRoute(withRouteSettings(settings, route));
+    }
+  };
+
   const addHint = !defaultConfigured ? 'Additional routings become available once the default routing is set up.'
     : routes.length >= 3 ? 'You have added the maximum of 3 additional routings.'
     : allAssigned ? 'All signals already have their own routing.'
@@ -342,7 +378,7 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
         <div className="cw-title"><h2>Ticket routing</h2><span>ConnectWise PSA</span></div>
         <p>Every signal goes to the default service board unless you route it elsewhere.</p>
       </div>
-      <button className="cw-action" type="button" onClick={() => onRefresh(settings)} disabled={discoveryState.loading}>
+      <button className="cw-action" type="button" onClick={refreshConfiguration} disabled={discoveryState.loading}>
         <Icon path="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5" />Refresh configuration
       </button>
     </header>
@@ -364,21 +400,12 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
         const open = expanded === index;
         const setRouteSettings = (next) => updateAdditional(index, route, next);
         const boardName = defaultSummary(route.boardId);
-        const routeDiscoveryState = routeDiscovery[route.boardId] || { loading: false, loaded: false, data: { optionsByKind: {} } };
-        const refreshRoute = async (snapshot, options = {}) => {
-          const boardId = options.discoveryBoardId || route.boardId;
-          const requestId = (routeDiscoveryEpochs.current.get(boardId) || 0) + 1;
-          routeDiscoveryEpochs.current.set(boardId, requestId);
-          const isCurrent = () => routeDiscoveryEpochs.current.get(boardId) === requestId;
-          setRouteDiscovery((current) => ({ ...current, [boardId]: { loading: true, loaded: false, data: current[boardId]?.data || { optionsByKind: {} } } }));
-          try {
-            const data = await onRefresh?.(snapshot, { ...options, discoveryBoardId: boardId });
-            if (!isCurrent()) return;
-            if (data) setRouteDiscovery((current) => ({ ...current, [boardId]: { loading: false, loaded: true, error: '', data } }));
-            else setRouteDiscovery((current) => ({ ...current, [boardId]: { loading: false, loaded: false, error: 'Unable to load ConnectWise options. Retry discovery.', data: current[boardId]?.data || { optionsByKind: {} } } }));
-          } catch (error) { if (isCurrent()) setRouteDiscovery((current) => ({ ...current, [boardId]: { loading: false, loaded: false, error: error.message || 'Unable to load ConnectWise options. Retry discovery.', data: current[boardId]?.data || { optionsByKind: {} } } })); }
+        const routeDiscoveryState = routeDiscovery[route.boardId] || { loading: Boolean(route.boardId), loaded: false };
+        // Only global choices may be shared before board-specific discovery finishes.
+        const routeData = {
+          'service-boards': boards, priorities: defaultOptions.priorities, sources: defaultOptions.sources,
+          ...routeDiscoveryState.data?.optionsByKind
         };
-        const routeData = routeDiscoveryState.data?.optionsByKind || {};
         const routeStatuses = routeData['board-statuses'] || [];
         const routeTypes = routeData['board-types'] || [];
         const displayName = (rows, id, noun, loading) => resolveRoutingOptionLabel(rows, id, noun, { loading, loaded: routeDiscoveryState.loaded });
@@ -386,7 +413,7 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
           <RouteSummary open={open} boardName={boardName} signals={route.signals}
             status={route.initialStatusId && displayName(routeStatuses, route.initialStatusId, 'Status', routeDiscoveryState.loading)}
             type={route.ticketTypeId && displayName(routeTypes, route.ticketTypeId, 'Type', routeDiscoveryState.loading)}
-            onClick={() => { setExpanded(open ? null : index); setDefaultExpanded(false); if (!open && route.boardId && !routeDiscovery[route.boardId]?.loaded && !routeDiscovery[route.boardId]?.loading) refreshRoute(routeSettings, { silent: true, discoveryBoardId: route.boardId }); }} />
+            onClick={() => { setExpanded(open ? null : index); setDefaultExpanded(false); }} />
           {open && <div className="cw-route-editor">
             <fieldset className="cw-row cw-picker">
               <legend>Signals *</legend>
@@ -403,7 +430,7 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
                 })}
               </div>
             </fieldset>
-            <RoutingEditor routeId={`additional-${index}`} settings={routeSettings} setSettings={setRouteSettings} discoveryState={routeDiscoveryState.loading || routeDiscoveryState.loaded || routeDiscoveryState.error ? routeDiscoveryState : { ...discoveryState, loading: false }} onRefresh={refreshRoute} blockedBoardIds={[settings.TicketingProvider_connectwise_psa_ServiceBoardId, ...routes.filter((_, itemIndex) => itemIndex !== index).map((item) => item.boardId)]} />
+            <RoutingEditor routeId={`additional-${index}`} settings={routeSettings} setSettings={setRouteSettings} discoveryState={{ ...routeDiscoveryState, data: { optionsByKind: routeData } }} onRefresh={refreshRoute} blockedBoardIds={[settings.TicketingProvider_connectwise_psa_ServiceBoardId, ...routes.filter((_, itemIndex) => itemIndex !== index).map((item) => item.boardId)]} />
             <div className="cw-remove">
               <span>Removing this routing returns its signals to the default routing.</span>
               <button className="cw-action" type="button" onClick={() => { saveRoutes(routes.filter((_, itemIndex) => itemIndex !== index)); setExpanded(null); }}>

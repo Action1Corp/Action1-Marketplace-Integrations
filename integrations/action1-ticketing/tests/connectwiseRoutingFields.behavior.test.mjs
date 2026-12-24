@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createElement } from 'react';
+import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
@@ -137,5 +137,90 @@ try {
   assert.equal(applyRoutingFieldChange(routing, 'TicketTypeId', '99', associations).nextSettings.TicketingProvider_connectwise_psa_TicketSubtypeId, '', 'Type changes clear incompatible Subtype selections');
   assert.equal(applyRoutingFieldChange(routing, 'TicketTypeId', '99', associations).nextSettings.TicketingProvider_connectwise_psa_TicketItemId, '', 'Type changes clear incompatible Item selections');
   assert.equal(applyRoutingFieldChange(routing, 'TicketSubtypeId', '', associations).nextSettings.TicketingProvider_connectwise_psa_TicketItemId, '', 'Subtype changes clear incompatible Item selections');
+  // Drive the actual route component across renders, including passive effects.
+  const dispatcher = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher;
+  const slots = [];
+  const pending = [];
+  const prefix = 'TicketingProvider_connectwise_psa_';
+  const route = (boardId, signal) => ({ boardId, initialStatusId: '1', ticketTypeId: '2', signals: [signal] });
+  const saved = { ...routing, [prefix + 'AdditionalRoutings']: JSON.stringify([route('11', 'UPDATE'), route('12', 'OFFLINE')]) };
+  const dataFor = id => ({ optionsByKind: {
+    'service-boards': ['11', '12'].map(id => ({ id, label: 'Board ' + id })),
+    'board-statuses': [{ id: '1', label: 'Status ' + id }],
+    'board-types': [{ id: '2', label: 'Type ' + id }]
+  } });
+  const props = {
+    settings: saved, savedSettings: saved, discoveryState: { loaded: true, data: dataFor('default') },
+    onRefresh(snapshot, options = {}) {
+      const id = options.discoveryBoardId;
+      if (id) assert.equal(snapshot[prefix + 'ServiceBoardId'], id);
+      return new Promise((resolve, reject) => pending.push({ id, resolve, reject }));
+    }
+  };
+  function render() {
+    let index = 0;
+    const effects = [];
+    const previous = dispatcher.current;
+    dispatcher.current = {
+      useState(value) {
+        const i = index++;
+        if (!(i in slots)) slots[i] = value;
+        return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+      },
+      useRef(value) { return slots[index++] ??= { current: value }; },
+      useEffect(fn, deps) {
+        const old = slots[index];
+        slots[index++] = deps;
+        if (!old || !deps || deps.some((v, i) => old[i] !== v)) effects.push(fn);
+      }
+    };
+    let tree;
+    try { tree = RoutingFields(props); } finally { dispatcher.current = previous; }
+    effects.forEach(fn => fn());
+    return tree;
+  }
+  function find(node, predicate) {
+    if (Array.isArray(node)) return node.map(child => find(child, predicate)).find(Boolean);
+    if (!node?.props) return;
+    return predicate(node) ? node : find(node.props.children, predicate);
+  }
+  const markup = () => renderToStaticMarkup(render());
+  const toggle = id => find(render(), node => node.props.boardName === 'Board ' + id).props.onClick();
+  render();
+  assert.deepEqual(pending.map(p => p.id), ['11', '12'], 'collapsed saved boards hydrate without a click');
+  toggle('11');
+  toggle('12');
+  assert.equal(pending.length, 2, 'switching pending editors does not duplicate requests');
+  pending[1].resolve(dataFor('12'));
+  pending[0].reject(new Error('Temporary failure'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(markup(), /Status 12 · Type 12/);
+  toggle('11');
+  assert.match(markup(), /Temporary failure/);
+  assert.doesNotMatch(markup(), /Loading ConnectWise options/);
+  const editor = find(render(), node => node.props.routeId === 'additional-0');
+  const retry = editor.props.onRefresh(editor.props.settings, { silent: true });
+  assert.equal(pending[2].id, '11');
+  pending[2].resolve(dataFor('11'));
+  await retry;
+  assert.match(markup(), /Status 11 · Type 11/);
+  assert.match(markup(), /Status 12 · Type 12/);
+  assert.doesNotMatch(markup(), /Temporary failure|Loading ConnectWise options/);
+  assert.equal(pending.length, 3, 'resolved boards do not trigger an effect loop');
+  const cleared = applyBoardSelection(editor.props.settings, '');
+  await editor.props.onRefresh(cleared, { discoveryBoardId: '' });
+  assert.equal(pending.length, 3, 'clearing a board never starts Default or old-board discovery');
+  const oldRequest = editor.props.onRefresh(editor.props.settings);
+  const newRequest = editor.props.onRefresh(editor.props.settings);
+  pending[4].resolve(dataFor('11'));
+  await newRequest;
+  pending[3].reject(new Error('Obsolete failure'));
+  await oldRequest;
+  assert.doesNotMatch(markup(), /Obsolete failure|Loading ConnectWise options/);
+  find(render(), node => node.type === 'button' && React.Children.toArray(node.props.children).includes('Refresh configuration')).props.onClick();
+  assert.deepEqual(pending.slice(5).map(p => p.id), [undefined, '11', '12'], 'refresh requests Default and each configured board independently');
+  for (const request of pending.slice(5)) request.resolve(dataFor(request.id));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(markup(), /Loading ConnectWise options/);
   console.log('ConnectWise routing fields behavior tests passed.');
 } finally { await server.close(); }

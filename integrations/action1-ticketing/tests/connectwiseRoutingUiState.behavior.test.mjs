@@ -28,6 +28,7 @@ assert.equal(isDiscoveryEpochCurrent(boardEpoch, defaultCounter, routeCounters, 
 beginDiscoveryEpoch(defaultCounter, routeCounters, 'board-b');
 assert.equal(isDiscoveryEpochCurrent(boardEpoch, defaultCounter, routeCounters, 'connectwise-psa', 'connectwise-psa'), false, 'a newer request for the same route Board supersedes the old response');
 const fingerprint = createDiscoveryFingerprint(base, 'connectwise-psa');
+assert.equal(createDiscoveryFingerprint({ ...base, [`${p}TicketTypeId`]: 'other' }, 'connectwise-psa'), fingerprint, 'local type edits cannot orphan an in-flight board-wide refresh');
 assert.equal(createDiscoveryFingerprint({ ...base, [`${p}AdditionalRoutings`]: JSON.stringify([one]) }, 'connectwise-psa'), fingerprint, 'route draft edits do not invalidate Default discovery');
 assert.notEqual(createDiscoveryFingerprint({ ...base, [`${p}ServiceBoardId`]: 'board-z' }, 'connectwise-psa'), fingerprint, 'Default Board changes invalidate dependent discovery');
 assert.equal(resolveRoutingOptionLabel([{ id: '69', label: 'New' }], '69', 'Status', { loaded: true }), 'New', 'resolved options display names instead of IDs');

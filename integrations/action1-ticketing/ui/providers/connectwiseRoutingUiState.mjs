@@ -122,7 +122,9 @@ export function createDiscoveryFingerprint(settings, providerId, connectionKeys 
     providerId,
     connection: connectionKeys.map((key) => [key, settings?.[key] || '']),
     boardId: boardOverride || settings?.[BOARD_KEY] || '',
-    ticketTypeId: settings?.[`${PREFIX}TicketTypeId`] || ''
+    // ConnectWise returns all types and associations for the board. Type edits
+    // only filter those choices locally and do not start a replacement request.
+    ticketTypeId: providerId === 'connectwise-psa' ? undefined : settings?.[`${PREFIX}TicketTypeId`] || ''
   });
 }
 
