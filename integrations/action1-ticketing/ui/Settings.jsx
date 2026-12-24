@@ -495,10 +495,13 @@ function Settings({ integration }) {
     };
   }, [closedStatusesMenuOpen]);
 
+  const routingValidationRef = useRef(null);
   const save = async (event) => {
     event.preventDefault(); setSaving(true); setSaveMessage('');
     try {
-      if (viewedProvider?.validateSettings) viewedProvider.validateSettings(settings, savedSettingsSnapshot);
+      if (viewedProviderId === 'connectwise-psa' && routingValidationRef.current) {
+        if (!routingValidationRef.current()) return;
+      } else if (viewedProvider?.validateSettings) viewedProvider.validateSettings(settings, savedSettingsSnapshot);
       const payload = buildSavePayload(settings);
       const response = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const result = await response.json().catch(() => ({}));
@@ -1160,7 +1163,7 @@ function Settings({ integration }) {
           if (groupName === 'Lifecycle') {
             const RoutingFields = viewedProvider?.RoutingFields;
             if (viewedProviderId === 'connectwise-psa' && RoutingFields) {
-              return <RoutingFields key={groupName} settings={settings} savedSettings={savedSettingsSnapshot} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} />;
+              return <RoutingFields key={groupName} validationRef={routingValidationRef} settings={settings} savedSettings={savedSettingsSnapshot} setSettings={setSettings} discoveryState={discoveryState} onRefresh={loadDiscovery} />;
             }
             const lifecycleSetting = fields.find((setting) => setting.key === 'TicketingExistingOpenTicketBehavior');
             return <section key={groupName} className="glass-panel" aria-label="Ticket configuration" style={{ padding: 24, background: '#fff', border: '1px solid #dcdcdc', borderRadius: 10 }}>

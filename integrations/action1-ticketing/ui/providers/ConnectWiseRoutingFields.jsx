@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { initializeRules, newRoute, readRoutes, resolveRoutingOptionLabel, ROUTES_KEY, SIGNALS, SIGNAL_LABELS, updateBoardStatuses, updateRouteFromSettings, withRouteSettings } from './connectwiseRoutingUiState.mjs';
+import { initializeRules, newRoute, readRoutes, resolveRoutingOptionLabel, ROUTES_KEY, RULES_KEY, SIGNALS, SIGNAL_LABELS, updateBoardStatuses, updateRouteFromSettings, validateConnectWiseRoutingSettings, withRouteSettings } from './connectwiseRoutingUiState.mjs';
 
 const PREFIX = 'TicketingProvider_connectwise_psa_';
 const fields = [
@@ -87,7 +87,16 @@ const routingStyles = `
     color:#0b3a8f; border:1px solid transparent;
   }
   .cw-routing-config .cw-actions { margin-top:12px }
-  .cw-routing-config .cw-actions button { height:36px; padding:0 16px; background:#fff; border-color:#0b3a8f }
+  .cw-routing-config .cw-actions button { background:transparent; border-color:transparent }
+  .cw-routing-config .cw-actions button:enabled:hover { background:#eef2fa }
+  .cw-routing-config .cw-action:focus-visible { outline:2px solid #0b3a8f; outline-offset:2px }
+  .cw-routing-config select option { color:#1f1f1f }
+  .cw-routing-config select option:disabled, .cw-routing-config select option[value=""] { color:#757575 }
+  .cw-routing-config .cw-field[aria-invalid=true] { border-color:#b3261e }
+  .cw-routing-config .cw-field-error { display:block; color:#b3261e; font-size:13px; margin-top:5px }
+  .cw-routing-config .cw-picker[aria-invalid=true] .cw-options { outline:1px solid #b3261e; outline-offset:3px; border-radius:4px }
+  .cw-routing-config .cw-picker .cw-field-error { grid-column:1/-1 }
+  .cw-routing-config .cw-row:has([aria-invalid=true]) { align-items:baseline }
   .cw-routing-config .cw-remove { justify-content:space-between; margin-top:4px; padding-top:12px; border-top:1px solid #f0f0f0; font-size:12px }
   .cw-routing-config .cw-remove button { padding:0 10px; color:#b3261e }
   .cw-routing-config .cw-action:hover { background:#eef2fa }
@@ -106,7 +115,7 @@ const routingStyles = `
   .cw-routing-config .cw-route-summary[aria-expanded=true] svg { transform:rotate(90deg) }
   .cw-routing-config .cw-heading { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px }
   .cw-routing-config .cw-summary-line { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:13px; color:#595959 }
-  .cw-routing-config .cw-title strong { font-weight:700; font-size:16px; color:#1f1f1f }
+  .cw-routing-config .cw-title strong { font-weight:600; font-size:16px; color:#1f1f1f }
   .cw-routing-config .cw-default { font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase }
   .cw-routing-config .cw-warning { font-size:13px; color:#8a4b00 }
   .cw-routing-config .cw-signals { display:flex; align-items:center; gap:4px 14px; flex-wrap:wrap; font-size:13px; line-height:20px }
@@ -183,7 +192,40 @@ function RouteSummary({ isDefault, open, onClick, boardName, status, type, signa
   </button>;
 }
 
-function RoutingEditor({ settings = {}, setSettings, discoveryState = {}, onRefresh, routeId = 'default', blockedBoardIds = [] }) {
+function requiredErrors(settings, discovery, boardDiscovery, signals, submitting = false) {
+  const errors = {};
+  if (signals && !signals.length) errors.signals = 'Select at least one signal.';
+  const board = valueOf(settings, 'ServiceBoardId');
+  for (const [field, , kind, required] of fields) {
+    if (!required) continue;
+    const isBoard = field === 'ServiceBoardId';
+    const state = isBoard ? boardDiscovery : discovery;
+    const value = valueOf(settings, field);
+    const label = { ServiceBoardId: 'a service board', InitialStatusId: 'an initial ticket status', TicketTypeId: 'a ticket type' }[field];
+    const options = (state?.data?.optionsByKind?.[kind] || []).filter(option =>
+      !option.metadata?.inactive && (kind !== 'board-statuses' || !option.metadata?.closedStatus));
+    if (state?.loaded && !state.loading && !state.error && (board || isBoard) && !options.length) {
+      errors[field] = isBoard ? 'No service boards are available.' : field === 'InitialStatusId'
+        ? 'No initial statuses are available. Choose another board.'
+        : 'No ticket types are available. Choose another board.';
+    } else if (!value.trim()) {
+      errors[field] = `Select ${label}.`;
+    } else if (state?.error) {
+      errors[field] = 'Retry discovery to verify this selection.';
+    } else if (!state?.loaded || state.loading) {
+      if (submitting) errors[field] = 'Wait for discovery to finish before saving.';
+    } else if (!options.some(option => String(option.id) === value)) {
+      errors[field] = 'This selection is unavailable. Choose another option.';
+    }
+  }
+  return errors;
+}
+
+function FieldError({ id, message }) {
+  return message ? <span className="cw-field-error" id={id} tabIndex={-1} role="alert">{message}</span> : null;
+}
+
+function RoutingEditor({ errors, touch, settings = {}, setSettings, discoveryState = {}, onRefresh, routeId = 'default', blockedBoardIds = [] }) {
   const [statusesOpen, setStatusesOpen] = useState(false);
   const statusesRef = useRef(null);
   useEffect(() => {
@@ -238,11 +280,16 @@ function RoutingEditor({ settings = {}, setSettings, discoveryState = {}, onRefr
       const disabled = discoveryState.loading || Boolean(discoveryState.error) || dependencyMissing || emptyResults;
       const current = valueOf(settings, field);
       const stale = current && !options.some((option) => String(option.id) === current);
+      const errorId = `cw-${routeId}-${field}-error`;
       const placeholder = { ServiceBoardId: 'Select service board', InitialStatusId: 'Select status', TicketTypeId: 'Select type' }[field];
       return <div key={field} className="cw-row">
         <label htmlFor={`cw-${routeId}-${field}`}>{label}{required ? ' *' : ''}</label>
         <div className="cw-control">
-          <select id={`cw-${routeId}-${field}`} aria-label={label} required={required} disabled={disabled} value={current} onChange={(event) => handleFieldChange(field, event.target.value)} className={current && !stale ? 'cw-field' : 'cw-field cw-empty'}>
+          <select id={`cw-${routeId}-${field}`} aria-label={label} aria-required={required || undefined} disabled={disabled}
+            aria-invalid={errors[field] ? true : undefined} aria-describedby={errors[field] ? errorId : undefined}
+            value={current} onBlur={() => required && touch(field)}
+            onChange={(event) => { if (required) touch(field); handleFieldChange(field, event.target.value); }}
+            className={current && !stale && !options.find(option => String(option.id) === current)?.metadata?.inactive ? 'cw-field' : 'cw-field cw-empty'}>
             <option value="">{emptyResults ? 'No options returned' : discoveryState.error ? 'Unavailable' : placeholder || 'Optional'}</option>
             {stale && !emptyResults ? <option value={current} disabled>{discoveryState.loading ? 'Loading…' : `${label} unavailable (saved selection — choose another)`}</option> : null}
             {options.map((option) => {
@@ -254,6 +301,7 @@ function RoutingEditor({ settings = {}, setSettings, discoveryState = {}, onRefr
             })}
           </select>
           <Icon path="M6 9l6 6 6-6" />
+          <FieldError id={errorId} message={errors[field]} />
         </div>
       </div>;
     })}
@@ -288,7 +336,7 @@ function RoutingEditor({ settings = {}, setSettings, discoveryState = {}, onRefr
   </>;
 }
 
-export default function ConnectWiseRoutingFields({ settings = {}, savedSettings = settings, setSettings, discoveryState = {}, onRefresh }) {
+export default function ConnectWiseRoutingFields({ validationRef, settings = {}, savedSettings = settings, setSettings, discoveryState = {}, onRefresh }) {
   const [expanded, setExpanded] = useState(null);
   const [defaultExpanded, setDefaultExpanded] = useState(!savedSettings.TicketingProvider_connectwise_psa_ServiceBoardId);
   const [routeDiscovery, setRouteDiscovery] = useState({});
@@ -297,13 +345,102 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
   let parseError = '';
   try { routes = readRoutes(settings); } catch (error) { parseError = error.message; }
   const saveRoutes = (next) => setSettings((current) => ({ ...current, [ROUTES_KEY]: JSON.stringify(next) }));
+  const [drafts, setDrafts] = useState([]);
+  const [touched, setTouched] = useState({});
+  const [focusTarget, setFocusTarget] = useState(null);
+  const [validationMessage, setValidationMessage] = useState('');
+  useEffect(() => {
+    setDrafts([]);
+    setTouched({});
+    setValidationMessage('');
+  }, [savedSettings]);
+
+  const collectErrors = submitting => {
+    const result = { default: requiredErrors(settings, discoveryState, discoveryState, null, submitting || touched.default?.all) };
+    routes.forEach((route, index) => {
+      const id = `additional-${index}`;
+      result[id] = requiredErrors(withRouteSettings(settings, route), routeDiscovery[route.boardId], discoveryState, route.signals, submitting || touched[id]?.all);
+    });
+    return result;
+  };
+  const errors = collectErrors(false);
+  const visibleErrors = id => Object.fromEntries(Object.entries(errors[id]).filter(([key]) => touched[id]?.all || touched[id]?.[key]));
+  const touch = id => field => setTouched(previous => ({ ...previous, [id]: { ...previous[id], [field]: true } }));
+
+  React.useImperativeHandle(validationRef, () => () => {
+    const errors = collectErrors(true);
+    setTouched(Object.fromEntries(Object.keys(errors).map(id => [id, { all: true }])));
+    setValidationMessage('');
+    const invalid = Object.keys(errors).find(id => Object.keys(errors[id]).length);
+    if (invalid) {
+      setDefaultExpanded(invalid === 'default');
+      setExpanded(invalid === 'default' ? null : Number(invalid.split('-')[1]));
+      setFocusTarget({ id: `cw-${invalid}-${Object.keys(errors[invalid])[0]}` });
+      return false;
+    }
+    try {
+      return validateConnectWiseRoutingSettings(settings, savedSettings);
+    } catch (error) {
+      setValidationMessage(error instanceof SyntaxError ? 'Invalid routing settings.' : error.message);
+      setFocusTarget({ id: 'cw-routing-validation' });
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (!focusTarget || typeof document === 'undefined') return;
+    const field = document.getElementById(focusTarget.id);
+    const target = field?.querySelector('input:enabled') || (field?.disabled ? document.getElementById(focusTarget.id + '-error') : field);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center' });
+  }, [focusTarget]);
+
+  const addRoute = () => {
+    const index = routes.length;
+    const next = routes.map((_, i) => drafts[i] || null);
+    next[index] = { rules: settings[RULES_KEY], boards: new Set(), routes: settings[ROUTES_KEY] };
+    setDrafts(next);
+    saveRoutes([...routes, newRoute()]);
+    setExpanded(index);
+    setDefaultExpanded(false);
+  };
+
+  const removeRoute = index => {
+    const remaining = routes.filter((_, i) => i !== index);
+    const draft = drafts[index];
+    const next = { ...settings, [ROUTES_KEY]: JSON.stringify(remaining) };
+    if (draft) {
+      // Undo only this draft's changes. Other editors may have changed since Add.
+      if (!remaining.length && !draft.routes) next[ROUTES_KEY] = draft.routes;
+      const before = JSON.parse(draft.rules || '{}');
+      const rules = JSON.parse(settings[RULES_KEY] || '{}');
+      for (const board of draft.boards) {
+        if (board === valueOf(settings, 'ServiceBoardId') || remaining.some(row => row.boardId === board)) continue;
+        if (Object.hasOwn(before, board)) rules[board] = before[board];
+        else delete rules[board];
+      }
+      if (draft.boards.size) {
+        const baseline = draft.rules || initializeRules(savedSettings, savedSettings)[RULES_KEY];
+        next[RULES_KEY] = JSON.stringify(rules) === baseline ? draft.rules : JSON.stringify(rules);
+      }
+    }
+    setSettings(next);
+    setDrafts(current => current.filter((_, i) => i !== index));
+    setTouched(current => {
+      const nextTouched = { ...current };
+      for (let i = index; i < routes.length; i++) nextTouched[`additional-${i}`] = current[`additional-${i + 1}`];
+      return nextTouched;
+    });
+    setValidationMessage('');
+    setExpanded(null);
+  };
   const defaultConfigured = Boolean(savedSettings.TicketingProvider_connectwise_psa_ServiceBoardId && savedSettings.TicketingProvider_connectwise_psa_InitialStatusId && savedSettings.TicketingProvider_connectwise_psa_TicketTypeId);
   const boards = discoveryState.data?.optionsByKind?.['service-boards'] || [];
   const used = new Set([settings.TicketingProvider_connectwise_psa_ServiceBoardId, ...routes.map((route) => route.boardId)].filter(Boolean));
   const assigned = new Set(routes.flatMap((route) => route.signals));
   const allAssigned = assigned.size >= SIGNALS.length;
   const incomplete = routes.some((route) => !route.boardId || !route.initialStatusId || !route.ticketTypeId || !route.signals.length);
-  const addDisabled = !defaultConfigured || routes.length >= 3 || allAssigned || !boards.some((board) => !used.has(String(board.id)) && board.metadata?.inactive !== true) || incomplete;
+  const availableBoard = boards.some(board => !used.has(String(board.id)) && board.metadata?.inactive !== true);
   const updateDefault = (next) => {
     let value = next;
     const oldBoard = settings.TicketingProvider_connectwise_psa_ServiceBoardId;
@@ -318,6 +455,10 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
     let nextRoute = updateRouteFromSettings(route, editorSettings);
     const newBoard = nextRoute.boardId;
     const oldBoard = route.boardId;
+    if (newBoard && drafts[index]) {
+      setDrafts(current => current.map((draft, i) => i === index
+        ? { ...draft, boards: new Set([...draft.boards, newBoard]) } : draft));
+    }
     if (newBoard && newBoard !== oldBoard) nextRoute = { ...nextRoute, initialStatusId: '', ticketTypeId: '', ticketSubtypeId: '', ticketItemId: '', priorityId: '', sourceId: '' };
     const nextRoutes = routes.map((row, rowIndex) => rowIndex === index ? nextRoute : row);
     let nextSettings = { ...settings, [ROUTES_KEY]: JSON.stringify(nextRoutes) };
@@ -362,11 +503,11 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
     }
   };
 
-  const addHint = !defaultConfigured ? 'Additional routings become available once the default routing is set up.'
-    : routes.length >= 3 ? 'You have added the maximum of 3 additional routings.'
-    : allAssigned ? 'All signals already have their own routing.'
-    : incomplete ? 'Finish setting up the new routing to add another one.'
-    : `Send specific signals to a different service board · ${routes.length} of 3 used`;
+  const addHint = !defaultConfigured ? 'Save the default routing before adding another.'
+    : routes.length >= 3 ? 'Maximum of 3 additional routings reached.'
+    : allAssigned ? 'All signals are already assigned.'
+    : incomplete ? 'Finish configuring the current routing first.'
+    : !availableBoard ? 'No additional service boards are available.' : '';
   const defaultOptions = discoveryState.data?.optionsByKind || {};
   const defaultSummary = (id) => id && resolveRoutingOptionLabel(boards, id, 'Service Board', discoveryState);
   const statusId = valueOf(settings, 'InitialStatusId');
@@ -382,6 +523,7 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
         <Icon path="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5" />Refresh configuration
       </button>
     </header>
+    <FieldError id="cw-routing-validation" message={validationMessage} />
     <div className="cw-routes">
       <section className={defaultExpanded ? 'cw-route-card is-expanded' : 'cw-route-card'} aria-label="Default Routing">
         <RouteSummary isDefault open={defaultExpanded}
@@ -391,11 +533,14 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
           signals={SIGNALS.filter((signal) => !assigned.has(signal))}
           onClick={() => { setDefaultExpanded((value) => !value); setExpanded(null); }} />
         {defaultExpanded && <div className="cw-route-editor">
-          <RoutingEditor routeId="default" settings={settings} setSettings={updateDefault} discoveryState={discoveryState} onRefresh={onRefresh} blockedBoardIds={routes.map((route) => route.boardId)} />
+          <RoutingEditor errors={visibleErrors('default')} touch={touch('default')} routeId="default" settings={settings} setSettings={updateDefault} discoveryState={discoveryState} onRefresh={onRefresh} blockedBoardIds={routes.map((route) => route.boardId)} />
         </div>}
       </section>
       {parseError && <p role="alert">{parseError}</p>}
       {routes.map((route, index) => {
+        const routeId = `additional-${index}`;
+        const routeErrors = visibleErrors(routeId);
+        const signalId = `cw-${routeId}-signals`;
         const routeSettings = withRouteSettings(settings, route);
         const open = expanded === index;
         const setRouteSettings = (next) => updateAdditional(index, route, next);
@@ -415,26 +560,30 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
             type={route.ticketTypeId && displayName(routeTypes, route.ticketTypeId, 'Type', routeDiscoveryState.loading)}
             onClick={() => { setExpanded(open ? null : index); setDefaultExpanded(false); }} />
           {open && <div className="cw-route-editor">
-            <fieldset className="cw-row cw-picker">
+            <fieldset className="cw-row cw-picker" id={signalId} tabIndex={-1}
+              aria-invalid={routeErrors.signals ? true : undefined} aria-describedby={routeErrors.signals ? signalId + '-error' : undefined}
+              onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) touch(routeId)('signals'); }}>
               <legend>Signals *</legend>
               <div className="cw-options">
                 {SIGNALS.map((signal) => {
                   const owner = routes.find((other) => other !== route && other.signals.includes(signal));
                   return <label key={signal} className={owner ? 'cw-taken' : ''}>
                     <input type="checkbox" checked={route.signals.includes(signal)} disabled={Boolean(owner)} onChange={(event) => {
+                      touch(routeId)('signals');
                       const nextSignals = event.target.checked ? [...route.signals, signal] : route.signals.filter((item) => item !== signal);
                       saveRoutes(routes.map((item, itemIndex) => itemIndex === index ? { ...item, signals: nextSignals } : item));
                     }} />
                     <span>{getConnectWiseSignalLabel(signal)}{owner && <small> (used in {defaultSummary(owner.boardId) || 'another routing'})</small>}</span>
                   </label>;
                 })}
+                <FieldError id={signalId + '-error'} message={routeErrors.signals} />
               </div>
             </fieldset>
-            <RoutingEditor routeId={`additional-${index}`} settings={routeSettings} setSettings={setRouteSettings} discoveryState={{ ...routeDiscoveryState, data: { optionsByKind: routeData } }} onRefresh={refreshRoute} blockedBoardIds={[settings.TicketingProvider_connectwise_psa_ServiceBoardId, ...routes.filter((_, itemIndex) => itemIndex !== index).map((item) => item.boardId)]} />
+            <RoutingEditor routeId={routeId} errors={routeErrors} touch={touch(routeId)} settings={routeSettings} setSettings={setRouteSettings} discoveryState={{ ...routeDiscoveryState, data: { optionsByKind: routeData } }} onRefresh={refreshRoute} blockedBoardIds={[settings.TicketingProvider_connectwise_psa_ServiceBoardId, ...routes.filter((_, itemIndex) => itemIndex !== index).map((item) => item.boardId)]} />
             <div className="cw-remove">
-              <span>Removing this routing returns its signals to the default routing.</span>
-              <button className="cw-action" type="button" onClick={() => { saveRoutes(routes.filter((_, itemIndex) => itemIndex !== index)); setExpanded(null); }}>
-                <Icon path="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />Remove routing
+              <span>{!drafts[index] && 'Removing this routing returns its signals to the default routing.'}</span>
+              <button className="cw-action" type="button" onClick={() => removeRoute(index)}>
+                <Icon path="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />{drafts[index] ? 'Cancel routing' : 'Remove routing'}
               </button>
             </div>
           </div>}
@@ -442,10 +591,10 @@ export default function ConnectWiseRoutingFields({ settings = {}, savedSettings 
       })}
     </div>
     <div className="cw-actions">
-      <button className="cw-action" type="button" disabled={addDisabled || Boolean(parseError)} onClick={() => { saveRoutes([...routes, newRoute()]); setExpanded(routes.length); setDefaultExpanded(false); }}>
+      <button className="cw-action" type="button" disabled={Boolean(addHint || parseError)} onClick={addRoute}>
         <Icon strokeWidth={2.5} path="M12 5v14M5 12h14" />Add routing
       </button>
-      <span>{addHint}</span>
+      {addHint && <span>{addHint}</span>}
     </div>
     <div className="cw-global-settings">
       <section className="cw-global-card" role="group" aria-labelledby="cw-content-mode-heading">

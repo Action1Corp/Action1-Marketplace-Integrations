@@ -27,7 +27,7 @@ try {
   assert.match(html, /role="group" aria-labelledby="cw-content-mode-heading"/);
   assert.match(html, /role="group" aria-labelledby="cw-open-ticket-heading"/);
   assert.match(html, /All signals/);
-  assert.match(html, /Additional routings become available once the default routing is set up\./);
+  assert.match(html, /Save the default routing before adding another\./);
   assert.doesNotMatch(html, /<h3>Additional Routings/);
   assert.match(html, /Select status/);
   assert.match(html, /Select type/);
@@ -66,8 +66,8 @@ try {
       'service-boards': [{ id: '10', label: 'Board' }], 'board-statuses': [], 'board-types': [], priorities: [], sources: []
     } } }
   }));
-  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Initial ticket status"[^>]*required=""[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
-  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Ticket type"[^>]*required=""[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
+  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Initial ticket status"[^>]*aria-required="true"[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
+  assert.match(emptyRequiredOptions, /<select[^>]*aria-label="Ticket type"[^>]*aria-required="true"[^>]*disabled=""[^>]*>[\s\S]*?<option value="" selected="">No options returned<\/option>/);
   const availableRequiredOptions = renderToStaticMarkup(createElement(RoutingFields, {
     savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10' },
@@ -75,8 +75,8 @@ try {
       'service-boards': [{ id: '10', label: 'Board' }], 'board-statuses': [{ id: '20', label: 'New' }], 'board-types': [{ id: '30', label: 'Break-fix' }]
     } } }
   }));
-  assert.match(availableRequiredOptions, /aria-label="Initial ticket status" required=""(?! disabled)/);
-  assert.match(availableRequiredOptions, /aria-label="Ticket type" required=""(?! disabled)/);
+  assert.match(availableRequiredOptions, /aria-label="Initial ticket status" aria-required="true"(?! disabled)/);
+  assert.match(availableRequiredOptions, /aria-label="Ticket type" aria-required="true"(?! disabled)/);
   const loadingRequiredOptions = renderToStaticMarkup(createElement(RoutingFields, {
     savedSettings: {},
     settings: { TicketingProvider_connectwise_psa_ServiceBoardId: '10' }, setSettings() {},
@@ -142,7 +142,7 @@ try {
   const slots = [];
   const pending = [];
   const prefix = 'TicketingProvider_connectwise_psa_';
-  const route = (boardId, signal) => ({ boardId, initialStatusId: '1', ticketTypeId: '2', signals: [signal] });
+  const route = (boardId, signal) => ({ boardId, initialStatusId: '1', ticketTypeId: '2', ticketSubtypeId: '', ticketItemId: '', priorityId: '', sourceId: '', signals: [signal] });
   const saved = { ...routing, [prefix + 'AdditionalRoutings']: JSON.stringify([route('11', 'UPDATE'), route('12', 'OFFLINE')]) };
   const dataFor = id => ({ optionsByKind: {
     'service-boards': ['11', '12'].map(id => ({ id, label: 'Board ' + id })),
@@ -150,6 +150,8 @@ try {
     'board-types': [{ id: '2', label: 'Type ' + id }]
   } });
   const props = {
+    validationRef: { current: null },
+    setSettings(next) { props.settings = typeof next === 'function' ? next(props.settings) : next; },
     settings: saved, savedSettings: saved, discoveryState: { loaded: true, data: dataFor('default') },
     onRefresh(snapshot, options = {}) {
       const id = options.discoveryBoardId;
@@ -167,6 +169,7 @@ try {
         if (!(i in slots)) slots[i] = value;
         return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
       },
+      useImperativeHandle(ref, create) { if (ref) ref.current = create(); },
       useRef(value) { return slots[index++] ??= { current: value }; },
       useEffect(fn, deps) {
         const old = slots[index];
@@ -222,5 +225,61 @@ try {
   for (const request of pending.slice(5)) request.resolve(dataFor(request.id));
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(markup(), /Loading ConnectWise options/);
+  const button = label => find(render(), node => node.type === 'button' && React.Children.toArray(node.props.children).includes(label));
+  props.discoveryState.data.optionsByKind['service-boards'].push({ id: '10', label: 'Default board' }, { id: '13', label: 'Board 13' });
+  props.discoveryState.data.optionsByKind['board-statuses'].push({ id: '20', label: 'New' });
+  props.discoveryState.data.optionsByKind['board-types'].push({ id: '30', label: 'Patch' });
+  assert.ok(button('Remove routing'), 'persisted route uses Remove');
+  button('Add routing').props.onClick();
+  assert.ok(button('Cancel routing'), 'unsaved route uses Cancel');
+  assert.match(markup(), /Maximum of 3 additional routings reached/);
+  assert.doesNotMatch(markup(), /aria-invalid="true"/);
+  toggle('11');
+  const draft = props.settings;
+  assert.equal(props.validationRef.current(), false);
+  const invalid = markup();
+  assert.match(invalid, /Select at least one signal\./);
+  assert.match(invalid, /Select a service board\./);
+  assert.match(invalid, /Select an initial ticket status\./);
+  assert.match(invalid, /Select a ticket type\./);
+  assert.match(invalid, /aria-invalid="true"/);
+  assert.equal(props.settings, draft);
+  button('Cancel routing').props.onClick();
+  assert.equal(props.settings[prefix + 'AdditionalRoutings'], saved[prefix + 'AdditionalRoutings']);
+  render();
+  assert.equal(props.validationRef.current(), true, 'configured routes can be saved after cancel');
+  props.settings = { ...props.settings, [prefix + 'InitialStatusId']: '' };
+  render();
+  assert.equal(props.validationRef.current(), false);
+  assert.match(markup(), /cw-default-InitialStatusId-error/);
+  props.settings = saved;
+  const boards = props.discoveryState.data.optionsByKind['service-boards'];
+  boards.at(-1).metadata = { inactive: true };
+  assert.match(markup(), /No additional service boards are available/);
+  boards.at(-1).metadata = {};
+  button('Add routing').props.onClick();
+  const newEditor = find(render(), node => node.props.routeId === 'additional-2');
+  const emptyBoard = applyBoardSelection(newEditor.props.settings, '13');
+  newEditor.props.setSettings(emptyBoard);
+  const discovery = newEditor.props.onRefresh(emptyBoard);
+  pending.at(-1).resolve({ optionsByKind: { 'board-statuses': [], 'board-types': [] } });
+  await discovery;
+  render();
+  assert.equal(props.validationRef.current(), false);
+  assert.match(markup(), /No initial statuses are available/);
+  assert.match(markup(), /No ticket types are available/);
+  toggle('11');
+  button('Remove routing').props.onClick();
+  toggle('12');
+  assert.ok(button('Remove routing'), 'persisted route remains persisted after index shift');
+  toggle('13');
+  assert.ok(button('Cancel routing'), 'draft follows the unsaved card after index shift');
+  button('Cancel routing').props.onClick();
+  assert.equal(props.settings[prefix + 'BoardClosedStatusRules'], saved[prefix + 'BoardClosedStatusRules']);
+  assert.deepEqual(JSON.parse(props.settings[prefix + 'AdditionalRoutings']), [route('12', 'OFFLINE')], 'cancel preserves unrelated removal');
+  props.settings = { ...saved, [prefix + 'AdditionalRoutings']: JSON.stringify([{ ...route('11', 'UPDATE'), priorityId: 'x'.repeat(4096) }]) };
+  render();
+  assert.equal(props.validationRef.current(), false);
+  assert.match(markup(), /4096-character settings limit/);
   console.log('ConnectWise routing fields behavior tests passed.');
 } finally { await server.close(); }
