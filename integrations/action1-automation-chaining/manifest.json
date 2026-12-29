@@ -1,0 +1,32 @@
+{
+  "id": "action1-automation-chaining",
+  "name": "Automation Chaining",
+  "vendor": "Action1",
+  "version": "0.3.11",
+  "marketplaceApiVersion": "1.0",
+  "minimumMarketplaceVersion": "1.0.0",
+  "description": "Configure a sequence of Action1 automations with endpoint-level continuation rules.",
+  "category": "Endpoint Management",
+  "icon_color": "#0337A1",
+  "entry": "index.js",
+  "actions": [
+    { "id": "process-chain-runs", "kind": "sync", "label": "Process Chain Runs", "history": false, "retry": false },
+    { "id": "set-chain-enabled", "kind": "action", "label": "Enable or Disable Chain", "placement": "chains", "history": false },
+    { "id": "run-chain-now", "kind": "action", "label": "Run Chain Now", "placement": "chains", "history": false, "retry": false },
+    { "id": "delete-chain", "kind": "action", "label": "Delete Chain", "placement": "chains", "history": false, "retry": false },
+    { "id": "get-dashboard", "kind": "read", "label": "Get Dashboard", "placement": "dashboard", "history": false },
+    { "id": "list-chain-runs", "kind": "read", "label": "List Chain Runs", "placement": "dashboard", "history": false },
+    { "id": "get-run-endpoints", "kind": "read", "label": "Get Run Endpoints", "placement": "dashboard", "history": false },
+    { "id": "prepare-batch-signing", "kind": "action", "label": "Prepare Batch Signing", "placement": "dashboard", "history": false, "retry": false },
+    { "id": "submit-signed-batch", "kind": "action", "label": "Submit Signed Batch", "placement": "dashboard", "history": false, "retry": false },
+    { "id": "get-endpoint-history", "kind": "read", "label": "Get Endpoint Step History", "placement": "dashboard", "history": false },
+    { "id": "get-endpoint-diagnostics", "kind": "read", "label": "Get Endpoint Diagnostics", "placement": "dashboard", "history": false },
+    { "id": "retry-endpoint", "kind": "action", "label": "Retry Failed Endpoint", "placement": "dashboard", "history": false, "retry": false },
+    { "id": "retry-failed-endpoints", "kind": "action", "label": "Retry All Failed Endpoints", "placement": "dashboard", "history": false, "retry": false },
+    { "id": "list-chains", "kind": "read", "label": "List Chains", "placement": "chains", "history": false },
+    { "id": "get-chain-signing-requirement", "kind": "read", "label": "Get Chain Signing Requirement", "placement": "chains", "history": false },
+    { "id": "list-organizations", "kind": "read", "label": "List Organizations", "placement": "chains", "history": false },
+    { "id": "list-organization-resources", "kind": "read", "label": "List Organization Resources", "placement": "chains", "history": false },
+    { "id": "save-chain", "kind": "action", "label": "Save Chain", "placement": "chains", "history": false }
+  ]
+}
