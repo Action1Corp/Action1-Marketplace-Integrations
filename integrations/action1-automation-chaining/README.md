@@ -7,12 +7,14 @@ The chain has its own endpoint targets and schedule. Marketplace takes the actio
 ## Connect Marketplace to Action1
 
 1. In Action1, open **Users & API Credentials → New API Credentials**. Create a Client ID and Client Secret with access to the organization you want to use. Assign permissions to view its endpoints and groups, read the selected automations, and create and run their instances. Include **Use Scripts** if a step runs a script. [Action1 API credentials](https://www.action1.com/api-documentation/api-credentials/)
-2. In **Marketplace Settings → Action1 API Credentials**, select the server or region for your Action1 environment and the API mode your deployment uses. For an ETP-enabled deployment, choose **API 4.0 + ETP**. Enter the Client ID and Client Secret, validate the connection, and select **Save Settings**. [Action1 API authentication](https://www.action1.com/api-documentation/authentication/)
+2. In **Marketplace Settings → Action1 API Credentials**, select the server or region for your Action1 environment. Under **Protected operation mode**, choose **ETP (API 4.0 with signing)** for an ETP-enabled deployment. Enter the Client ID and Client Secret, select **Validate Action1 Credentials**, then select **Save Settings**. [Action1 API authentication](https://www.action1.com/api-documentation/authentication/)
 3. Create or identify at least two saved automations in the same Action1 organization. For the first test, choose one test endpoint and automations whose effects you can verify.
 
 ## Set up ETP signing
 
-For **API 4.0 + ETP**, upload your approved, **Active** Action1 Key under **ETP Signing Key** in Marketplace Settings, then select **Save Settings**. If the signing section is unavailable, ask your Marketplace administrator to enable the ETP signing framework. [Action1 Key setup and approval](https://www.action1.com/api-documentation/signing-protected-configurations/)
+The signing instructions below require a Marketplace build with **Passphrase for automated signing (optional)** in **Settings → ETP Signing Key**. If the field is unavailable, ask your Marketplace administrator to update the host before using this workflow.
+
+In ETP mode, upload your approved, **Active** Action1 Key under **ETP Signing Key**, then select **Save Settings**. If the signing section is unavailable, ask your Marketplace administrator to enable the ETP signing framework. [Action1 Key setup and approval](https://www.action1.com/api-documentation/signing-protected-configurations/)
 
 | Signing method | What to do | What happens during a run |
 | --- | --- | --- |
@@ -92,7 +94,7 @@ In the endpoint list, **Waiting for Delay** means the previous step qualified an
 
 | What you see | What to check |
 | --- | --- |
-| **Unable to authenticate with Action1** | Check the server or region, API mode, credentials, and network access from the Marketplace server. If the test host requires VPN access, confirm that the container can reach it. An active run resumes polling when it can read results again. A run that ended before discovering endpoints needs a new **Run Now** or scheduled run. |
+| **Unable to authenticate with Action1** | Check the server or region, API mode, credentials, and network access from the Marketplace server. When an active run can read results again, it resumes polling and clears the message. If the run ended before discovering endpoints, start a new run with **Run Now** or wait for the next scheduled run. |
 | **Zero endpoints** | Open the run message. Check authentication and organization access first, then confirm Action1 has managed endpoints in that organization or members in the selected groups. A chain that ended with zero endpoints needs a new run after the target is available. |
 | **An automation or target has disappeared** | Reload the relevant list in the wizard. Check that the API credentials still have access and that the source automation or endpoint group still exists. Save any changes before starting a new run. |
 | **Awaiting Signature** or an automatic signing error | Check that your approved key is saved and the passphrase matches it. Select **Sign Batch** to sign manually. If the signed start time has expired, choose **Sign Batch** again to prepare a fresh request. |
