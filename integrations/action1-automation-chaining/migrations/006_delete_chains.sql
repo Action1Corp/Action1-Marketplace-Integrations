@@ -1,0 +1,1 @@
+ALTER TABLE action1_automation_chaining_drafts ADD COLUMN deleted_at TIMESTAMP;

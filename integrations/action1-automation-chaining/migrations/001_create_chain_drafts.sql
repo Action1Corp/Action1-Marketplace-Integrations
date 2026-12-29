@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS action1_automation_chaining_drafts (
+  id TEXT PRIMARY KEY,
+  definition TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

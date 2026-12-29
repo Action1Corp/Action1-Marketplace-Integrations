@@ -1,0 +1,6 @@
+{
+  "navigation": [
+    { "id": "dashboard", "label": "Dashboard", "path": "dashboard", "icon": "LayoutDashboard" },
+    { "id": "chains", "label": "Chains", "path": "chains", "icon": "Workflow" }
+  ]
+}
